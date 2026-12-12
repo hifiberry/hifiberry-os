@@ -1,3 +1,14 @@
+hifiberry-squeezelite (2.0.0.1567) stable; urgency=medium
+
+  * squeezelite.service: replace After=pipwire-server.service, a unit that
+    does not exist, with the real user units the player needs. Squeezelite
+    outputs to ALSA "default", which is the PipeWire sink, so order it after
+    pipewire.service, wireplumber.service and filter-chain.service.
+  * squeezelite.service: remove network.target from Wants/After. It does not
+    exist in the user manager either; squeezelite reconnects to LMS itself.
+
+ -- HiFiBerry <support@hifiberry.com>  Sat, 12 Dec 2026 12:00:00 +0000
+
 hifiberry-squeezelite (2.0.0.1566) stable; urgency=medium
 
   * postinst: stop writing the WebUI descriptor and icon into
