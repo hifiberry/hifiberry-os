@@ -1,6 +1,6 @@
 [Unit]
 Description=Squeezelite
-Wants=sound.target pipewire.service wireplumber.service filter-chain.service
+Wants=sound.target
 After=sound.target pipewire.service wireplumber.service filter-chain.service
 Before=initial-volume.service
 
