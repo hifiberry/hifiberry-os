@@ -84,6 +84,8 @@ echo "Configuring RAAT in $CONFIG_DIR ..."
 CFG_ARG="$CONFIG_DIR/hifiberry.conf"
 RAAT_CONFIG_DIR="$CONFIG_DIR" /usr/bin/configure-raat -o "$CFG_ARG"
 
-# Start RAAT with the resolved config and trace logging enabled
-echo "Starting RAAT with config: $CFG_ARG (trace logging enabled)"
-exec /usr/bin/raat_app --trace "$CFG_ARG"
+# Start RAAT with the resolved config. Set RAAT_LOG_LEVEL (critical, error,
+# warning, info, trace or debug) in the unit's environment to log more.
+LOG_LEVEL="${RAAT_LOG_LEVEL:-info}"
+echo "Starting RAAT with config: $CFG_ARG (log level $LOG_LEVEL)"
+exec /usr/bin/raat_app --log-level "$LOG_LEVEL" "$CFG_ARG"

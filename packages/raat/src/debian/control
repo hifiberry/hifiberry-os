@@ -7,9 +7,6 @@ Build-Depends: debhelper-compat (= 13),
                python3-all,
                python3-setuptools,
                git,
-               cmake,
-               pkgconf,
-               libglib2.0-dev,
                libasound2-dev,
                ca-certificates
 Standards-Version: 4.6.0

@@ -1,3 +1,25 @@
+hifiberry-raat (1.1.50.1) stable; urgency=medium
+
+  * Update RAAT to 1.1.50. It brings upstream's fixes for crashes, leaks
+    and hangs in discovery, the output plugins and drift correction, and
+    jansson, Lua and libuv updates for known CVEs.
+  * Rewrite the HiFiBerryOS transport plugin for 1.1.50. It keeps the
+    metadata and control FIFOs in /var/lib/raat that audiocontrol uses and
+    drops MPRIS, the SIGUSR1 pause, the /tmp artwork files and the
+    pause-all call, none of which HiFiBerryOS uses any more. The control
+    pipe no longer spins or reopens when no client is connected, handles
+    several commands per write, and accepts playpause and stop.
+  * Drop the ALSA volume patches carried on 1.1.43 in favour of upstream's
+    rewritten volume plugin.
+  * Log at level info by default instead of trace; set RAAT_LOG_LEVEL to
+    change it.
+  * Build from the fork's hifiberry-1.1.50 branch (override with
+    RAAT_BRANCH), and drop the GLib, cmake and pkgconf build dependencies.
+  * Install only raat_app. RAAT 1.1.50 also builds raatool, luac, luai and
+    a sample player, and /usr/bin/luac would clash with Debian's Lua.
+
+ -- HiFiBerry <support@hifiberry.com>  Fri, 18 Dec 2026 10:00:00 +0000
+
 hifiberry-raat (1.1.43.26) stable; urgency=medium
 
   * Restart raat on upgrade, and stop it on removal. It runs as systemd user

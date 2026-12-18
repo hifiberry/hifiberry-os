@@ -20,7 +20,7 @@ Creates necessary configuration directories
 .IP \(bu 2
 Runs configure-raat to generate the RAAT configuration
 .IP \(bu 2
-Starts the RAAT application with trace logging enabled
+Starts the RAAT application, logging at level info unless RAAT_LOG_LEVEL says otherwise
 .SH CONFIGURATION
 The script uses different configuration directories depending on the runtime environment:
 .TP
@@ -46,6 +46,10 @@ If set, indicates user service mode
 .TP
 .B XDG_SESSION_ID
 If set, indicates user service mode
+.TP
+.B RAAT_LOG_LEVEL
+Most verbose level raat_app logs: critical, error, warning, info (default),
+trace or debug
 .SH DEPENDENCIES
 .TP
 .B avahi-daemon
