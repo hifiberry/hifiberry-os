@@ -48,7 +48,8 @@ echo "Building $PACKAGE version $VERSION"
 # Update the repository in src/raat if it exists; otherwise, clone it
 if [ ! -d "$REPO_DIR" ]; then
     echo "Cloning $REPO_BRANCH from $REPO_URL to $REPO_DIR..."
-    git clone --branch "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR"
+    git clone "$REPO_URL" "$REPO_DIR"
+    git -C "$REPO_DIR" checkout "$REPO_BRANCH"
 else
     if [ "$NO_UPDATE" = false ]; then
         echo "Repository already exists at $REPO_DIR. Updating to $REPO_BRANCH..."
