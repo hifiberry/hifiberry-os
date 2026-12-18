@@ -28,6 +28,8 @@ fi
 BUILD_DIR="/tmp/${PACKAGE}-build"
 SRC_DIR="$(dirname $(realpath $0))/src"
 REPO_URL="https://github.com/hifiberry/raat"
+# Branch of the fork to build: upstream RAAT plus the HiFiBerryOS transport plugin
+REPO_BRANCH="${RAAT_BRANCH:-hifiberry-1.1.50}"
 REPO_DIR="$SRC_DIR/raat"
 
 # Parse arguments
@@ -45,14 +47,13 @@ echo "Building $PACKAGE version $VERSION"
 
 # Update the repository in src/raat if it exists; otherwise, clone it
 if [ ! -d "$REPO_DIR" ]; then
-    echo "Cloning repository from $REPO_URL to $REPO_DIR..."
-    git clone "$REPO_URL" "$REPO_DIR"
+    echo "Cloning $REPO_BRANCH from $REPO_URL to $REPO_DIR..."
+    git clone --branch "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR"
 else
     if [ "$NO_UPDATE" = false ]; then
-        echo "Repository already exists at $REPO_DIR. Updating..."
-        cd "$REPO_DIR"
-        git pull
-        cd "$SCRIPT_DIR"
+        echo "Repository already exists at $REPO_DIR. Updating to $REPO_BRANCH..."
+        git -C "$REPO_DIR" fetch origin "$REPO_BRANCH"
+        git -C "$REPO_DIR" checkout --detach FETCH_HEAD
     else
         echo "Repository already exists at $REPO_DIR, skipping update due to --no-update flag."
     fi
