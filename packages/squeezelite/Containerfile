@@ -1,0 +1,62 @@
+# Build hifiberry-squeezelite as an arm64 .deb without needing qemu/binfmt on
+# the host. The upstream squeezelite binary is cross-compiled with Debian's
+# arm64 cross toolchain inside the container.
+#
+# Build the image (from the repository root):
+#   podman build -t hifiberry-squeezelite-deb \
+#       -f packages/squeezelite/Containerfile packages/squeezelite
+#
+# For a Bookworm-based Raspberry Pi OS, add:
+#   --build-arg DEBIAN_RELEASE=bookworm
+#
+# Copy the resulting .deb into a local directory:
+#   mkdir -p dist
+#   podman run --rm -v "$PWD/dist:/out" hifiberry-squeezelite-deb
+
+ARG DEBIAN_RELEASE=trixie
+FROM debian:${DEBIAN_RELEASE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# arm64 cross toolchain, packaging tools, and the arm64 development libraries
+# squeezelite links against.
+RUN dpkg --add-architecture arm64 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        binutils-aarch64-linux-gnu \
+        build-essential \
+        ca-certificates \
+        debhelper \
+        dpkg-dev \
+        g++-aarch64-linux-gnu \
+        gcc-aarch64-linux-gnu \
+        git \
+        libasound2-dev:arm64 \
+        libfaad-dev:arm64 \
+        libflac-dev:arm64 \
+        libmad0-dev:arm64 \
+        libmpg123-dev:arm64 \
+        libvorbis-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# The package's debian/rules calls plain `strip`; point it at the arm64 one.
+RUN ln -sf /usr/bin/aarch64-linux-gnu-strip /usr/local/bin/strip
+
+COPY src /build/src
+
+WORKDIR /build/src
+
+# The rules file calls make directly, so pass the cross compiler explicitly.
+# DEB_BUILD_OPTIONS=nostrip keeps dh_strip from running the host strip on the
+# arm64 binary; the explicit strip in debian/rules uses the shim above.
+ENV CC=aarch64-linux-gnu-gcc
+ENV CXX=aarch64-linux-gnu-g++
+ENV DEB_BUILD_OPTIONS=nostrip
+
+# debian/rules clones upstream squeezelite at its pinned commit during the
+# build, so the container needs network access at this step.
+RUN dpkg-buildpackage -b -us -uc -a arm64 \
+    && mkdir -p /artifacts \
+    && mv /build/*.deb /artifacts/
+
+CMD ["sh", "-c", "cp -v /artifacts/*.deb /out/"]
