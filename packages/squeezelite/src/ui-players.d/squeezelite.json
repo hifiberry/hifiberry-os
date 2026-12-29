@@ -5,5 +5,15 @@
     "icon": "squeezelite",
     "allow_change": true,
     "maintainer_name": "Wanted",
-    "maintainer_url": "https://github.com/hifiberry/hifiberry-os/blob/hbosng/docs/maintainers-wanted.md"
+    "maintainer_url": "https://github.com/hifiberry/hifiberry-os/blob/hbosng/docs/maintainers-wanted.md",
+    "settings": [
+        {
+            "key": "server",
+            "type": "text",
+            "label": "Logitech Media Server",
+            "description": "Hostname or IP address of your LMS. Leave empty to use automatic discovery.",
+            "default": "",
+            "max_length": 255
+        }
+    ]
 }

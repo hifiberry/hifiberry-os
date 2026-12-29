@@ -1,3 +1,13 @@
+hifiberry-squeezelite (2.0.0.1569) stable; urgency=medium
+
+  * ui-players.d/squeezelite.json: expose the Lyrion Media Server address in
+    the WebUI. The setting is stored under player.squeezelite.server by
+    config-server.
+  * start-squeezelite: read player.squeezelite.server and fall back to the
+    older squeezelite.server key when it is not set.
+
+ -- HiFiBerry <support@hifiberry.com>  Mon, 28 Dec 2026 12:00:00 +0000
+
 hifiberry-squeezelite (2.0.0.1568) stable; urgency=medium
 
   * squeezelite.service: order after the PipeWire units, but no longer pull
