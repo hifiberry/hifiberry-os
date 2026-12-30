@@ -78,10 +78,11 @@ if [ -z "$MIXER_DEVICE" ]; then
 fi
 
 # Get server configuration using config-db. The WebUI stores it under
-# player.squeezelite.server; fall back to the older squeezelite.server key.
-SERVER=$(config-db --get player.squeezelite.server 2>/dev/null)
-if [ -z "$SERVER" ]; then
-  SERVER=$(config-db --get squeezelite.server 2>/dev/null)
+# player.squeezelite.server; fall back to the older squeezelite.server key
+# only if the new key has never been set. An empty value for the new key means
+# automatic discovery and must not fall back to the legacy key.
+if ! SERVER=$(config-db --get player.squeezelite.server 2>/dev/null); then
+  SERVER=$(config-db --get squeezelite.server 2>/dev/null) || SERVER=""
 fi
 
 set -- "$@" -n "$HOSTNAME"
