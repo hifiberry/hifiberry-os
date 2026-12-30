@@ -110,6 +110,26 @@ ensure_image() {
 
 # --- Ensure container is running ---
 ensure_container() {
+    local -a USERNS_ARGS=()
+    local VOLUME_MOUNT="$CHROOT_VOLUME:/home/builder/.cache/sbuild"
+    local NEEDS_RECREATE=false
+    if [ "$(basename "$CONTAINER_TOOL")" = "podman" ] && [ "$(id -u)" -ne 0 ]; then
+        # Rootless podman maps container root to the host user; keep the image's
+        # builder user mapped to the host user so it owns the mounted repo.
+        USERNS_ARGS=(--userns=keep-id --label hifiberryos.userns=keep-id)
+        VOLUME_MOUNT="${VOLUME_MOUNT}:U"
+    fi
+
+    if "$CONTAINER_TOOL" inspect "$CONTAINER_NAME" &>/dev/null; then
+        if [ ${#USERNS_ARGS[@]} -gt 0 ] &&
+           [ "$("$CONTAINER_TOOL" inspect -f '{{index .Config.Labels "hifiberryos.userns"}}' "$CONTAINER_NAME")" != "keep-id" ]; then
+            NEEDS_RECREATE=true
+        fi
+    fi
+    if [ "$NEEDS_RECREATE" = true ]; then
+        "$CONTAINER_TOOL" rm -f "$CONTAINER_NAME" >/dev/null
+    fi
+
     if "$CONTAINER_TOOL" inspect "$CONTAINER_NAME" &>/dev/null; then
         # Container exists — make sure it's running
         if [ "$("$CONTAINER_TOOL" inspect -f '{{.State.Running}}' "$CONTAINER_NAME")" != "true" ]; then
@@ -119,9 +139,10 @@ ensure_container() {
         # Create persistent container with project mounted and sbuild cache volume
         "$CONTAINER_TOOL" run -d \
             --name "$CONTAINER_NAME" \
+            "${USERNS_ARGS[@]}" \
             --privileged \
             -v "$PROJECT_DIR:/work" \
-            -v "$CHROOT_VOLUME:/home/builder/.cache/sbuild" \
+            -v "$VOLUME_MOUNT" \
             "$IMAGE_NAME" \
             sleep infinity >/dev/null
     fi
@@ -151,8 +172,7 @@ run_cross_build() {
         ln -s /usr/bin/aarch64-linux-gnu-strip "$CROSS_BIN/strip"
         export PATH="$CROSS_BIN:$PATH"
         cd "/work/packages/$1"
-        chmod +x cross-build.sh
-        ./cross-build.sh
+        bash ./cross-build.sh
     ' _ "$pkg" "$DEBIAN_RELEASE"
 }
 
@@ -234,8 +254,7 @@ for pkg in "${PACKAGES[@]}"; do
         run_in_container bash -c '
             cd "/work/packages/$1"
             if [ -f clean.sh ]; then
-                chmod +x clean.sh
-                ./clean.sh
+                bash ./clean.sh
             fi
             rm -f ./*.deb 2>/dev/null || true
         ' _ "$pkg" || true
@@ -258,9 +277,8 @@ for pkg in "${PACKAGES[@]}"; do
     else
         if run_in_container bash -c '
             cd "/work/packages/$1"
-            chmod +x build.sh
             export DIST="$2"
-            ./build.sh
+            bash ./build.sh
         ' _ "$pkg" "$DEBIAN_RELEASE"; then
             SUCCEEDED+=("$pkg")
         else
