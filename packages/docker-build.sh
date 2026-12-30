@@ -113,15 +113,17 @@ ensure_container() {
     local -a USERNS_ARGS=()
     local VOLUME_MOUNT="$CHROOT_VOLUME:/home/builder/.cache/sbuild"
     local NEEDS_RECREATE=false
+    local USE_USERNS=false
     if [ "$(basename "$CONTAINER_TOOL")" = "podman" ] && [ "$(id -u)" -ne 0 ]; then
         # Rootless podman maps container root to the host user; keep the image's
         # builder user mapped to the host user so it owns the mounted repo.
         USERNS_ARGS=(--userns=keep-id --label hifiberryos.userns=keep-id)
         VOLUME_MOUNT="${VOLUME_MOUNT}:U"
+        USE_USERNS=true
     fi
 
     if "$CONTAINER_TOOL" inspect "$CONTAINER_NAME" &>/dev/null; then
-        if [ ${#USERNS_ARGS[@]} -gt 0 ] &&
+        if [ "$USE_USERNS" = true ] &&
            [ "$("$CONTAINER_TOOL" inspect -f '{{index .Config.Labels "hifiberryos.userns"}}' "$CONTAINER_NAME")" != "keep-id" ]; then
             NEEDS_RECREATE=true
         fi
@@ -139,7 +141,7 @@ ensure_container() {
         # Create persistent container with project mounted and sbuild cache volume
         "$CONTAINER_TOOL" run -d \
             --name "$CONTAINER_NAME" \
-            "${USERNS_ARGS[@]}" \
+            ${USERNS_ARGS[@]+"${USERNS_ARGS[@]}"} \
             --privileged \
             -v "$PROJECT_DIR:/work" \
             -v "$VOLUME_MOUNT" \
@@ -155,7 +157,7 @@ run_in_container() {
     if [ -t 0 ]; then
         TTY_FLAGS=(-it)
     fi
-    "$CONTAINER_TOOL" exec "${TTY_FLAGS[@]}" "$CONTAINER_NAME" "$@"
+    "$CONTAINER_TOOL" exec ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} "$CONTAINER_NAME" "$@"
 }
 
 # --- Run package cross-build hook in the main container ---
