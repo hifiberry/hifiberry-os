@@ -96,8 +96,14 @@ fi
 
 CMD="$CMD -O hw:$MIXER_DEVICE"
 
+# Validate the server address (hostname or IPv4 only; port is not configurable)
 if [ -n "$SERVER" ]; then
-  CMD="$CMD -s $SERVER"
+  if [ ${#SERVER} -le 253 ] &&
+     printf '%s\n' "$SERVER" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'; then
+    CMD="$CMD -s $SERVER"
+  else
+    echo "Invalid LMS server address '$SERVER', ignoring and using automatic discovery" >&2
+  fi
 fi
 
 # Execute the command through the shell to maintain quoting
