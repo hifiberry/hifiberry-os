@@ -4,18 +4,45 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-IMAGE_NAME="hifiberryos-builder"
-CONTAINER_NAME="hifiberryos-build"
+DEBIAN_RELEASE="${DEBIAN_RELEASE:-trixie}"
+case "$DEBIAN_RELEASE" in
+    ''|*[!a-z0-9-]*)
+        echo "ERROR: Invalid DEBIAN_RELEASE '$DEBIAN_RELEASE'"
+        exit 1
+        ;;
+esac
+
+if [ -z "${CONTAINER_TOOL:-}" ]; then
+    if command -v docker >/dev/null 2>&1; then
+        CONTAINER_TOOL=docker
+    elif command -v podman >/dev/null 2>&1; then
+        CONTAINER_TOOL=podman
+    else
+        echo "ERROR: Neither docker nor podman found (set CONTAINER_TOOL to override)"
+        exit 1
+    fi
+fi
+if ! command -v "$CONTAINER_TOOL" >/dev/null 2>&1; then
+    echo "ERROR: Container tool '$CONTAINER_TOOL' not found"
+    exit 1
+fi
+
+IMAGE_NAME="hifiberryos-builder-${DEBIAN_RELEASE}"
+CONTAINER_NAME="hifiberryos-build-${DEBIAN_RELEASE}"
 CHROOT_VOLUME="hifiberryos-sbuild-cache"
 
 usage() {
     echo "Usage: $0 [OPTIONS] <package|all> [package2 ...]"
     echo
-    echo "Build HiFiBerryOS packages in a Docker container."
+    echo "Build HiFiBerryOS packages in a ${CONTAINER_TOOL} container."
+    echo
+    echo "Environment:"
+    echo "  DEBIAN_RELEASE    Debian release to build for (default: trixie)"
+    echo "  CONTAINER_TOOL    Container tool to use (default: auto-detect docker/podman)"
     echo
     echo "Options:"
     echo "  --clean       Clean and rebuild (remove existing .deb files first)"
-    echo "  --rebuild-image  Force rebuild of the Docker image"
+    echo "  --rebuild-image  Force rebuild of the container image"
     echo "  --shell       Open a shell in the build container"
     echo "  --stop        Stop and remove the build container"
     echo
@@ -25,6 +52,7 @@ usage() {
     echo "  $0 all                   Build all packages"
     echo "  $0 --clean all           Clean and rebuild all packages"
     echo "  $0 --shell               Open a shell in the container"
+    echo "  DEBIAN_RELEASE=testing $0 --clean squeezelite"
     exit 1
 }
 
@@ -66,46 +94,66 @@ done
 # --- Stop mode ---
 if [ "$STOP_MODE" = true ]; then
     echo "Stopping build container..."
-    docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+    "$CONTAINER_TOOL" rm -f "$CONTAINER_NAME" 2>/dev/null || true
     echo "Done."
     exit 0
 fi
 
-# --- Ensure Docker image exists ---
+# --- Ensure container image exists ---
 ensure_image() {
-    if [ "$REBUILD_IMAGE" = true ] || ! docker image inspect "$IMAGE_NAME" &>/dev/null; then
-        echo "Building Docker image '$IMAGE_NAME'..."
-        docker build -t "$IMAGE_NAME" "$SCRIPT_DIR"
+    if [ "$REBUILD_IMAGE" = true ] || ! "$CONTAINER_TOOL" image inspect "$IMAGE_NAME" &>/dev/null; then
+        echo "Building container image '$IMAGE_NAME' for Debian $DEBIAN_RELEASE..."
+        "$CONTAINER_TOOL" build --build-arg "DEBIAN_RELEASE=$DEBIAN_RELEASE" -t "$IMAGE_NAME" "$SCRIPT_DIR"
+        "$CONTAINER_TOOL" rm -f "$CONTAINER_NAME" 2>/dev/null || true
     fi
 }
 
 # --- Ensure container is running ---
 ensure_container() {
-    if docker inspect "$CONTAINER_NAME" &>/dev/null; then
+    if "$CONTAINER_TOOL" inspect "$CONTAINER_NAME" &>/dev/null; then
         # Container exists — make sure it's running
-        if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME")" != "true" ]; then
-            docker start "$CONTAINER_NAME"
+        if [ "$("$CONTAINER_TOOL" inspect -f '{{.State.Running}}' "$CONTAINER_NAME")" != "true" ]; then
+            "$CONTAINER_TOOL" start "$CONTAINER_NAME" >/dev/null
         fi
     else
         # Create persistent container with project mounted and sbuild cache volume
-        docker run -d \
+        "$CONTAINER_TOOL" run -d \
             --name "$CONTAINER_NAME" \
             --privileged \
             -v "$PROJECT_DIR:/work" \
             -v "$CHROOT_VOLUME:/home/builder/.cache/sbuild" \
             "$IMAGE_NAME" \
-            sleep infinity
+            sleep infinity >/dev/null
     fi
 }
 
 # --- Run command in container ---
 run_in_container() {
     # Use -it only when stdin is a terminal (interactive use)
-    local TTY_FLAG=""
+    local -a TTY_FLAGS=()
     if [ -t 0 ]; then
-        TTY_FLAG="-it"
+        TTY_FLAGS=(-it)
     fi
-    docker exec $TTY_FLAG "$CONTAINER_NAME" "$@"
+    "$CONTAINER_TOOL" exec "${TTY_FLAGS[@]}" "$CONTAINER_NAME" "$@"
+}
+
+# --- Run package cross-build hook in the main container ---
+run_cross_build() {
+    local pkg="$1"
+    run_in_container bash -c '
+        set -e
+        export CC=aarch64-linux-gnu-gcc
+        export CXX=aarch64-linux-gnu-g++
+        export DEB_BUILD_OPTIONS=nostrip
+        export DIST="$2"
+        CROSS_BIN=$(mktemp -d)
+        trap "rm -rf \"$CROSS_BIN\"" EXIT
+        ln -s /usr/bin/aarch64-linux-gnu-strip "$CROSS_BIN/strip"
+        export PATH="$CROSS_BIN:$PATH"
+        cd "/work/packages/$1"
+        chmod +x cross-build.sh
+        ./cross-build.sh
+    ' _ "$pkg" "$DEBIAN_RELEASE"
 }
 
 # --- Shell mode ---
@@ -143,23 +191,32 @@ done
 ensure_image
 ensure_container
 
-# --- Create the sbuild chroot if it doesn't exist yet ---
-run_in_container bash -c '
-    CHROOT="/home/builder/.cache/sbuild/trixie-arm64-hifiberry.tar.zst"
-    if [ ! -f "$CHROOT" ]; then
-        echo "Creating sbuild chroot (one-time setup)..."
-        /work/scripts/create-chroot --arch arm64 --dist trixie
-    else
-        echo "sbuild chroot already cached."
+# --- Only set up sbuild if at least one package is not a cross-build package ---
+NEEDS_SBUILD=false
+for pkg in "${PACKAGES[@]}"; do
+    if [ ! -f "$SCRIPT_DIR/$pkg/cross-build.sh" ]; then
+        NEEDS_SBUILD=true
     fi
-'
+done
 
-# --- Enable cross-compile wrapper in container ---
-run_in_container bash -c '
-    if [ ! -f /work/scripts/sbuild ]; then
-        /work/scripts/enable-cross-compile --arch arm64 --dist trixie
-    fi
-'
+if [ "$NEEDS_SBUILD" = true ]; then
+    # --- Create the sbuild chroot if it doesn't exist yet ---
+    run_in_container bash -c '
+        DIST="$1"
+        CHROOT="/home/builder/.cache/sbuild/${DIST}-arm64-hifiberry.tar.zst"
+        if [ ! -f "$CHROOT" ]; then
+            echo "Creating sbuild chroot for $DIST (one-time setup)..."
+            /work/scripts/create-chroot --arch arm64 --dist "$DIST"
+        else
+            echo "sbuild chroot already cached."
+        fi
+    ' _ "$DEBIAN_RELEASE"
+
+    # --- Generate the sbuild cross-compile wrapper for the selected release ---
+    run_in_container bash -c '
+        /work/scripts/enable-cross-compile --arch arm64 --dist "$1"
+    ' _ "$DEBIAN_RELEASE"
+fi
 
 # --- Build each package ---
 FAILED=()
@@ -172,17 +229,16 @@ for pkg in "${PACKAGES[@]}"; do
     echo "========================================"
     echo
 
-    BUILD_ARGS=""
     if [ "$CLEAN_MODE" = true ]; then
         # Run clean.sh if it exists
-        run_in_container bash -c "
-            cd /work/packages/$pkg
+        run_in_container bash -c '
+            cd "/work/packages/$1"
             if [ -f clean.sh ]; then
                 chmod +x clean.sh
                 ./clean.sh
             fi
-            rm -f *.deb 2>/dev/null || true
-        " || true
+            rm -f ./*.deb 2>/dev/null || true
+        ' _ "$pkg" || true
     else
         # Skip if .deb files already exist
         if ls "$SCRIPT_DIR/$pkg/"*.deb 1>/dev/null 2>&1; then
@@ -192,16 +248,25 @@ for pkg in "${PACKAGES[@]}"; do
         fi
     fi
 
-    if run_in_container bash -c "
-        cd /work/packages/$pkg
-        chmod +x build.sh
-        export DIST=trixie
-        ./build.sh
-    "; then
-        SUCCEEDED+=("$pkg")
+    if [ -f "$SCRIPT_DIR/$pkg/cross-build.sh" ]; then
+        if run_cross_build "$pkg"; then
+            SUCCEEDED+=("$pkg")
+        else
+            echo "FAILED: $pkg"
+            FAILED+=("$pkg")
+        fi
     else
-        echo "FAILED: $pkg"
-        FAILED+=("$pkg")
+        if run_in_container bash -c '
+            cd "/work/packages/$1"
+            chmod +x build.sh
+            export DIST="$2"
+            ./build.sh
+        ' _ "$pkg" "$DEBIAN_RELEASE"; then
+            SUCCEEDED+=("$pkg")
+        else
+            echo "FAILED: $pkg"
+            FAILED+=("$pkg")
+        fi
     fi
 done
 
