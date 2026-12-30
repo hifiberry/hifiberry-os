@@ -37,24 +37,21 @@ else
 fi
 
 # Get the ALSA parameters
-ALSAPARAMS=$(config-db --get squeezelite.alsaparams 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$ALSAPARAMS" ]; then
-  set -- "$@" -a $ALSAPARAMS
+if ALSAPARAMS=$(config-db --get squeezelite.alsaparams 2>/dev/null) && [ -n "$ALSAPARAMS" ]; then
+  set -- "$@" -a "$ALSAPARAMS"
 else
   set -- "$@" -a 10240:10240:24_3:0
 fi
 
 # Get the idle timeout
-IDLETIMEOUT=$(config-db --get squeezelite.idletimeout 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$IDLETIMEOUT" ]; then
+if IDLETIMEOUT=$(config-db --get squeezelite.idletimeout 2>/dev/null) && [ -n "$IDLETIMEOUT" ]; then
   set -- "$@" -C "$IDLETIMEOUT"
 else
   set -- "$@" -C 1
 fi
 
 # Get the max sample rate
-MAXSAMPLERATE=$(config-db --get squeezelite.maxsamplerate 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$MAXSAMPLERATE" ]; then
+if MAXSAMPLERATE=$(config-db --get squeezelite.maxsamplerate 2>/dev/null) && [ -n "$MAXSAMPLERATE" ]; then
   set -- "$@" -r "$MAXSAMPLERATE"
 else
   set -- "$@" -r 192000
