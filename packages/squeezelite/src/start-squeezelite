@@ -24,7 +24,7 @@ if ! /usr/bin/config-soundcard --detect >/dev/null 2>&1; then
 fi
 echo "Sound card detected successfully."
 
-ARGS="-o default -M HiFiBerry"
+set -- /usr/bin/squeezelite -o default -M HiFiBerry
 
 # Create user-specific runtime directory for squeezelite if running as user service
 if [ -n "${XDG_RUNTIME_DIR:-}" ] || [ -n "${XDG_SESSION_ID:-}" ]; then
@@ -37,27 +37,24 @@ else
 fi
 
 # Get the ALSA parameters
-ALSAPARAMS=$(config-db --get squeezelite.alsaparams 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$ALSAPARAMS" ]; then
-  ARGS="$ARGS -a $ALSAPARAMS"
+if ALSAPARAMS=$(config-db --get squeezelite.alsaparams 2>/dev/null) && [ -n "$ALSAPARAMS" ]; then
+  set -- "$@" -a "$ALSAPARAMS"
 else
-  ARGS="$ARGS -a 10240:10240:24_3:0"
+  set -- "$@" -a 10240:10240:24_3:0
 fi
 
 # Get the idle timeout
-IDLETIMEOUT=$(config-db --get squeezelite.idletimeout 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$IDLETIMEOUT" ]; then
-  ARGS="$ARGS -C $IDLETIMEOUT"
+if IDLETIMEOUT=$(config-db --get squeezelite.idletimeout 2>/dev/null) && [ -n "$IDLETIMEOUT" ]; then
+  set -- "$@" -C "$IDLETIMEOUT"
 else
-  ARGS="$ARGS -C 1"
+  set -- "$@" -C 1
 fi
 
 # Get the max sample rate
-MAXSAMPLERATE=$(config-db --get squeezelite.maxsamplerate 2>/dev/null)
-if [ $? -eq 0 ] && [ -n "$MAXSAMPLERATE" ]; then
-  ARGS="$ARGS -r $MAXSAMPLERATE"
+if MAXSAMPLERATE=$(config-db --get squeezelite.maxsamplerate 2>/dev/null) && [ -n "$MAXSAMPLERATE" ]; then
+  set -- "$@" -r "$MAXSAMPLERATE"
 else
-  ARGS="$ARGS -r 192000"
+  set -- "$@" -r 192000
 fi
 
 # Get the pretty hostname from hostnamectl and properly quote it
@@ -80,21 +77,30 @@ if [ -z "$MIXER_DEVICE" ]; then
   MIXER_DEVICE="0"
 fi
 
-# Get server configuration using config-db
-SERVER=$(config-db --get squeezelite.server 2>/dev/null)
+# Get server configuration using config-db. The WebUI stores it under
+# player.squeezelite.server; fall back to the older squeezelite.server key
+# only if the new key has never been set. An empty value for the new key means
+# automatic discovery and must not fall back to the legacy key.
+if ! SERVER=$(config-db --get player.squeezelite.server 2>/dev/null); then
+  SERVER=$(config-db --get squeezelite.server 2>/dev/null) || SERVER=""
+fi
 
-# Build the command with proper quoting
-CMD="/usr/bin/squeezelite $ARGS -n \"$HOSTNAME\""
+set -- "$@" -n "$HOSTNAME"
 
 if [ -n "$VOLUME_CONTROL" ]; then
-  CMD="$CMD -V $VOLUME_CONTROL"
+  set -- "$@" -V "$VOLUME_CONTROL"
 fi
 
-CMD="$CMD -O hw:$MIXER_DEVICE"
+set -- "$@" -O "hw:$MIXER_DEVICE"
 
-if [ $? -eq 0 ] && [ -n "$SERVER" ]; then
-  CMD="$CMD -s $SERVER"
+# Validate the server address (hostname or IPv4 only; port is not configurable)
+if [ -n "$SERVER" ]; then
+  if [ ${#SERVER} -le 253 ] &&
+     printf '%s\n' "$SERVER" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'; then
+    set -- "$@" -s "$SERVER"
+  else
+    echo "Invalid LMS server address '$SERVER', ignoring and using automatic discovery" >&2
+  fi
 fi
 
-# Execute the command through the shell to maintain quoting
-eval $CMD
+exec "$@"
