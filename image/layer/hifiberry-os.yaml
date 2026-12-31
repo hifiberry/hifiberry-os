@@ -17,6 +17,7 @@ mmdebstrap:
     - cp "$SRCROOT/apt/hifiberry-archive-keyring.gpg" "$IGconf_sys_apt_keydir/"
   packages:
     - alsa-utils
+    - cifs-utils
     - dbus-user-session
     - e2fsprogs
     - fdisk

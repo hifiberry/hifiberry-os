@@ -13,7 +13,7 @@ import sys
 FORBIDDEN = re.compile(
     r"^(pipewire.*|wireplumber.*|libpipewire.*|libspa-.*|hifiberry-pipewire.*"
     r"|cloud-init|udisks2|rpi-eeprom|hifiberry-bluetooth)$")
-REQUIRED = ["hbos-image", "aas", "hifiberry-configurator", "hifiberry-audiocontrol",
+REQUIRED = ["cifs-utils", "hbos-image", "aas", "hifiberry-configurator", "hifiberry-audiocontrol",
             "hifiberry-webui", "hifiberry-mpd", "network-manager", "wpasupplicant",
             "openssh-server", "rpi-preseed", "linux-image-rpi-v8"]
 
