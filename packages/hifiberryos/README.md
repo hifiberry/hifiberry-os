@@ -34,7 +34,7 @@ A comprehensive meta-package that includes all available HiFiBerry OS components
   - `hifiberry-librespot` - Spotify Connect support
   - `hifiberry-shairport-sync` - AirPlay support
   - `hifiberry-squeezelite` - Squeezebox/Logitech Media Server support
-  - `hifiberry-mpd` - Music Player Daemon
+  - `hifiberry-mpd` - Music Player Daemon (or `hifiberry-ampd` in its place)
   - `hifiberry-snapcast` - Multi-room audio streaming
 - Development and testing tools
 - Python libraries and utilities

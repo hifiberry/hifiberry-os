@@ -30,7 +30,7 @@ Depends: hifiberry-configurator,
          hifiberry-eeprom,
          hifiberry-dsp,
          hifiberry-dspprofiles,
-         hifiberry-mpd,
+         hifiberry-mpd | hifiberry-ampd,
          hifiberry-audiocontrol,
          hifiberry-webui,
          hifiberry-pipewire-configs,
@@ -53,7 +53,7 @@ Description: HiFiBerry OS minimal meta-package
   - Base system configuration and web interface (hifiberry-configurator)
   - HAT EEPROM tools and utilities (hifiberry-eeprom)
   - DSP toolkit for audio processing (hifiberry-dsp)
-  - Music Player Daemon (hifiberry-mpd)
+  - Music Player Daemon (hifiberry-mpd, or hifiberry-ampd in its place)
   - Audio control utilities (hifiberry-audiocontrol)
   - PipeWire audio server with optimized configurations (hifiberry-pipewire-configs)
   - Modern web interface (hifiberry-webui)
@@ -71,7 +71,7 @@ Depends: hifiberry-configurator,
          hifiberry-eeprom,
          hifiberry-dsp,
          hifiberry-dspprofiles,
-         hifiberry-mpd,
+         hifiberry-mpd | hifiberry-ampd,
          hifiberry-audiocontrol,
          hifiberry-webui,
          hifiberry-pipewire-configs,
