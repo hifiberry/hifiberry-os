@@ -1,3 +1,11 @@
+hifiberryos-meta (0.17) unstable; urgency=medium
+
+  * hbos-minimal and hbos-full: accept hifiberry-ampd in place of
+    hifiberry-mpd. Installing it no longer removes the meta-package. A new
+    installation still gets hifiberry-mpd.
+
+ -- HiFiBerry <support@hifiberry.com>  Thu, 31 Dec 2026 05:25:01 +0000
+
 hifiberryos-meta (0.16) unstable; urgency=medium
 
   * hbos-minimal and hbos-full: add bluez-alsa-utils, the Bluetooth sink
