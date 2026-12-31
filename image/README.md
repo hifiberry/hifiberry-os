@@ -17,8 +17,8 @@ checked at the end and written to `image/out/hifiberryos-fast.img`.
 - Packages come from the HiFiBerry repository. A `.deb` in `image/debs/` is used
   instead of the published one, to try it out. Neither that folder nor
   `image/out/` is in git.
-- hifiberry-configurator 2.22.0 or later is needed. Until it is published, put
-  its package into `image/debs/`.
+- hifiberry-configurator 2.22.0 or later and hifiberry-smb are needed. Until they
+  are published, put their packages into `image/debs/`.
 
 For test images only, as both allow sudo without a password:
 
