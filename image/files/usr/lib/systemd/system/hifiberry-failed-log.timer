@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep the log if something failed during the start
+ConditionPathExists=/run/hifiberry/overlay-active
+
+[Timer]
+OnBootSec=40s
+
+[Install]
+WantedBy=timers.target

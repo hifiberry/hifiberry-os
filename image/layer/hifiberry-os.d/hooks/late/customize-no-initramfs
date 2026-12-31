@@ -1,0 +1,9 @@
+#!/bin/sh
+# The kernel mounts the root file system itself: no initramfs. The kernel
+# package depends on initramfs-tools, so that stays installed. Removing its
+# hooks, which are conffiles and so stay removed, keeps kernel updates from
+# creating one again. In late/, so it runs after the build tool's own hook.
+set -eu
+rm -f "$1/etc/kernel/postinst.d/initramfs-tools" "$1/etc/kernel/postrm.d/initramfs-tools"
+echo update_initramfs=no > "$1/etc/initramfs-tools/update-initramfs.conf"
+rm -f "$1"/boot/initrd.img* "$1"/boot/firmware/initramfs*

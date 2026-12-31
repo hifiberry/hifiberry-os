@@ -1,0 +1,17 @@
+[Unit]
+Description=Map the settings area
+DefaultDependencies=no
+# As early as the system partition is writable, before anything uses a
+# folder below /var/lib or the player's home.
+After=systemd-remount-fs.service
+Before=local-fs.target systemd-tmpfiles-setup.service systemd-random-seed.service systemd-rfkill.service systemd-timesyncd.service systemd-update-done.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/hifiberry/state-mount
+
+[Install]
+WantedBy=local-fs.target

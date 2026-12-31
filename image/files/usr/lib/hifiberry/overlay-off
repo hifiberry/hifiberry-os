@@ -1,0 +1,56 @@
+#!/bin/sh
+# First program (init= on the kernel command line) of the start after the RAM
+# overlay was switched off: puts the stored changes of /etc into the real one,
+# removes itself from the command line and starts systemd.
+#
+# Can be cut off at any point and repeated: the merged folder is completed
+# next to /etc and swapped in one step, and the stored changes are only
+# cleared after that. If anything fails, it is tried again at the next start.
+export PATH=/usr/sbin:/usr/bin
+W=/run/hifiberry-overlay
+
+start_system() {
+    if [ -n "${1:-}" ]; then
+        echo "overlay-off: $1, will try again at the next start" > /dev/kmsg
+        mkdir -p /run/hifiberry
+        printf '{"overlay": "off", "reason": "%s"}\n' "$1" > /run/hifiberry/overlay.json
+    fi
+    umount $W/merged $W/boot $W/data 2>/dev/null
+    sync
+    # As systemd expects it: checked first, then made writable.
+    mount -o remount,ro /
+    exec /sbin/init
+}
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=755,nosuid,nodev run /run || exec /sbin/init
+mkdir -p $W/data $W/merged $W/boot
+. /usr/lib/hifiberry/state-map
+
+mount -o remount,rw / || start_system "system partition not writable"
+data=$(data_partition) || start_system "no data partition"
+mount_data "$data" $W/data || start_system "data partition not usable"
+
+rm -rf /etc.new
+if [ -d $W/data/etc/upper ]; then
+    # Read-only, with the stored changes as the top layer: applies deletions.
+    mount -t overlay -o "ro,lowerdir=$W/data/etc/upper:/etc" merged $W/merged 2>/dev/null ||
+        { modprobe overlay && mount -t overlay -o "ro,lowerdir=$W/data/etc/upper:/etc" merged $W/merged; } ||
+        start_system "cannot read the changes of /etc"
+    cp -a $W/merged /etc.new || { rm -rf /etc.new; start_system "cannot write the merged /etc"; }
+    umount $W/merged
+    sync
+    mv --exchange -T /etc.new /etc || start_system "cannot replace /etc"
+    sync
+    rm -rf $W/data/etc.merged
+    mv -T $W/data/etc $W/data/etc.merged || start_system "cannot clear the stored changes"
+    sync
+fi
+rm -rf /etc.new $W/data/etc.merged
+
+mount -t vfat "$(partition 1)" $W/boot || start_system "boot partition not usable"
+sed 's# *init=/usr/lib/hifiberry/overlay-off##' $W/boot/cmdline.txt > $W/boot/cmdline.new &&
+    grep -q root= $W/boot/cmdline.new && sync &&
+    mv $W/boot/cmdline.new $W/boot/cmdline.txt || start_system "cannot write cmdline.txt"
+start_system

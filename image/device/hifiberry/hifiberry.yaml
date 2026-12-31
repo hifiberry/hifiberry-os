@@ -1,0 +1,18 @@
+# METABEGIN
+# X-Env-Layer-Name: hifiberry-device
+# X-Env-Layer-Category: device
+# X-Env-Layer-Desc: One device layer for every 64-bit Raspberry Pi, with the
+#  boot settings of the fast-boot image.
+# X-Env-Layer-Version: 1.0.0
+# X-Env-Layer-Requires: rpi-generic64
+# X-Env-Layer-Provides: rpi-device,hw:device:rpi,hw:isa:armv8
+#
+# X-Env-VarPrefix: device
+#
+# X-Env-Var-class: pi4
+# X-Env-Var-class-Desc: Only a label here, the image is not tied to a model
+# X-Env-Var-class-Required: n
+# X-Env-Var-class-Valid: keywords:pi4
+# X-Env-Var-class-Set: y
+# METAEND
+---

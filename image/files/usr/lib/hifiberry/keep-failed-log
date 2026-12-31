@@ -1,0 +1,15 @@
+#!/bin/sh
+# With the RAM overlay on, the log is gone after a restart. If something failed
+# during the start, keep a copy in the settings area. The last five are kept.
+D=${LOG_DIR:-/persist/logs}
+failed=$(systemctl list-units --failed --plain --no-legend | cut -d' ' -f1)
+[ -n "$failed" ] || exit 0
+mkdir -p "$D" && chmod 700 "$D" || exit 1
+f=$D/failed-start-$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/boot_id).log.gz
+{
+    echo "Failed: $(echo $failed)"
+    systemctl status --no-pager --full $failed
+    journalctl -b -o short-monotonic --no-pager
+} | gzip > "$f.new" && sync -f "$f.new" && mv "$f.new" "$f"
+rm -f "$D"/*.new
+ls -1t "$D"/failed-start-*.log.gz | tail -n +6 | while read -r old; do rm -f "$old"; done

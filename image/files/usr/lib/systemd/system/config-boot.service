@@ -1,0 +1,17 @@
+[Unit]
+Description=HiFiBerry sound card and volume setup for a fast start
+Documentation=man:config-boot(1)
+# Replaces config-detect, volume-restore, aas-config and alsa-restore, which
+# are masked in this image. aas requires it. The unit is part of the image, as
+# the configurator package would start it on every device at an update.
+After=local-fs.target sigmatcpserver.service
+Wants=sigmatcpserver.service
+Before=sound.target aas.service volume-store.service config-server.service audiocontrol.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/config-boot
+ExecStart=-/usr/lib/aas/aas-config --systeminfo /run/hifiberry/soundcard.json
+ExecStop=-/usr/sbin/alsactl store
+TimeoutStartSec=90

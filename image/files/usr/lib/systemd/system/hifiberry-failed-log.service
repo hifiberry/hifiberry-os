@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the log if something failed during the start
+ConditionPathExists=/run/hifiberry/overlay-active
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hifiberry/keep-failed-log
+IOSchedulingClass=idle

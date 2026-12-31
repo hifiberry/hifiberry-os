@@ -1,0 +1,16 @@
+#!/bin/sh
+# Use the settings area on the data partition in a normal start. With the RAM
+# overlay it is already in use. Without a data partition nothing changes.
+set -u
+mountpoint -q /persist && exit 0
+. /usr/lib/hifiberry/state-map
+data=$(data_partition) || exit 0
+mkdir -p /persist
+mount_data "$data" /persist || exit 1
+# All or nothing: a mix of old and new settings would be worse than old ones.
+map_state "" /persist && exit 0
+for p in $(state_paths "" | sort -r); do
+    mountpoint -q "$p" && umount "$p"
+done
+umount /persist
+exit 1

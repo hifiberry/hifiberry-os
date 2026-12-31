@@ -1,0 +1,77 @@
+#!/bin/sh
+# Start with a read-only system partition: changes go to RAM, settings to the
+# data partition. Runs as the first program (init= on the kernel command
+# line), then starts systemd. If anything fails, systemd starts normally.
+export PATH=/usr/sbin:/usr/bin
+W=/run/hifiberry-overlay
+N=$W/root
+
+result() {   # result DIRECTORY active|failed [reason]
+    mkdir -p "$1/hifiberry"
+    printf '{"overlay": "%s", "reason": "%s"}\n' "$2" "${3:-}" > "$1/hifiberry/overlay.json"
+}
+
+normal_start() {
+    echo "overlay-init: $1, starting without the overlay" > /dev/kmsg
+    # The innermost mounts first. /run stays, to carry the reason.
+    umount -R -l "$N" 2>/dev/null
+    umount -l "$W/ram" "$W/data" 2>/dev/null
+    result /run failed "$1"
+    exec /sbin/init
+}
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=755,nosuid,nodev run /run || exec /sbin/init
+mkdir -p $W/data $W/ram $N
+. /usr/lib/hifiberry/state-map
+
+while read -r key value unit; do
+    [ "$key" = MemTotal: ] && break
+done < /proc/meminfo
+[ "$value" -ge 1200000 ] || normal_start "not enough RAM"
+size=$((value / 4))
+[ $size -le 524288 ] || size=524288
+
+data=$(data_partition) || normal_start "no data partition"
+
+modprobe overlay || normal_start "no overlay support"
+mount_data "$data" $W/data || normal_start "data partition not usable"
+mount -t tmpfs -o "mode=755,size=${size}k" ram $W/ram || normal_start "no RAM disk"
+mkdir -p $W/ram/upper $W/ram/work $W/data/etc/upper $W/data/etc/work ||
+    normal_start "data partition not writable"
+chmod 700 $W/data/etc 2>/dev/null
+mount -t overlay -o lowerdir=/,upperdir=$W/ram/upper,workdir=$W/ram/work overlay $N ||
+    normal_start "overlay failed"
+mount -t overlay -o lowerdir=/etc,upperdir=$W/data/etc/upper,workdir=$W/data/etc/work \
+    etc $N/etc || normal_start "overlay for /etc failed"
+mkdir -p $N/persist && mount --bind $W/data $N/persist || normal_start "cannot map /persist"
+map_state $N $W/data || normal_start "cannot map the settings"
+
+# The system partition stays read-only, and so does the boot partition.
+while read -r what where type opts rest; do
+    case $where in
+        /) ;;
+        /boot/firmware) echo "$what $where $type ro,$opts 0 0" | sed 's/,rw\>//' ;;
+        *) echo "$what $where $type $opts $rest" ;;
+    esac
+done < /etc/fstab > $W/ram/fstab
+mount --bind $W/ram/fstab $N/etc/fstab || normal_start "cannot replace fstab"
+
+mkdir -p $N/run
+mount -t tmpfs -o mode=755,nosuid,nodev run $N/run && result $N/run active &&
+    mkdir $N/run/old || normal_start "cannot prepare /run"
+# For the units that behave differently, and the journal: it would only fill
+# the RAM disk.
+touch $N/run/hifiberry/overlay-active
+mkdir -p $N/run/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=32M\n' > $N/run/systemd/journald.conf.d/overlay.conf
+for d in proc sys dev; do
+    mount --move /$d $N/$d || normal_start "cannot move /$d"
+done
+cd $N
+# From here on there is no way back to the old root.
+pivot_root . run/old
+umount -l /run/old
+rmdir /run/old
+exec /sbin/init
