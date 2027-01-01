@@ -46,9 +46,9 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
          python3,
          hifiberry-configurator,
          acl
-Provides: mpd
-Conflicts: mpd
-Replaces: mpd
+Provides: mpd, mpc
+Conflicts: mpd, mpc
+Replaces: mpd, mpc
 Breaks: hifiberry-audiocontrol (<< 0.8.8)
 Description: Music Player Daemon (HiFiBerry build)
  MPD is a daemon for playing music files. Music is played through the

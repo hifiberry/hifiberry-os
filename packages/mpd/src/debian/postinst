@@ -65,4 +65,14 @@ esac
 
 #DEBHELPER#
 
+# Installed, not updated: see preinst. An update leaves a stopped MPD stopped.
+if [ "$1" = configure ] && [ -e /run/hifiberry-mpd.start ]; then
+    rm -f /run/hifiberry-mpd.start
+    HB_USER=$(grep -vE '^[[:space:]]*(#|$)' /etc/hifiberry.user 2>/dev/null | head -1 | tr -d '[:space:]') || true
+    if [ -n "$HB_USER" ] && [ -d "/run/user/$(id -u "$HB_USER" 2>/dev/null || echo none)" ]; then
+        systemctl --user -M "$HB_USER@" daemon-reload || true
+        systemctl --user -M "$HB_USER@" start mpd.service || true
+    fi
+fi
+
 exit 0
