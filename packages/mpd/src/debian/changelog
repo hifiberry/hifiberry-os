@@ -1,3 +1,12 @@
+hifiberry-mpd (0.24.13.7) stable; urgency=medium
+
+  * mpd.service: do not start for root (hifiberry-os#695). The unit is enabled
+    for every user, so with a user session or lingering for root a second MPD
+    started and competed with the player user's MPD for port 6600.
+    pipewire.service has the same condition.
+
+ -- HiFiBerry <support@hifiberry.com>  Wed, 30 Dec 2026 12:00:00 +0000
+
 hifiberry-mpd (0.24.13.6) stable; urgency=medium
 
   * Fix playback freezing on "next", "previous" and seek while a track is

@@ -3,6 +3,11 @@ Description=HiFiBerry Music Player Daemon (user)
 Documentation=https://www.musicpd.org/
 After=pipewire.service network.target
 Wants=network.target
+# The package enables this unit for every user, but the player user in
+# /etc/hifiberry.user is never root. If root has a user session or lingers, a
+# second MPD would compete for port 6600.
+# pipewire.service has the same condition.
+ConditionUser=!root
 
 [Service]
 Type=simple
