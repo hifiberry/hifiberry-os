@@ -1,0 +1,18 @@
+# The fast-boot HiFiBerry OS image, for all 64-bit Raspberry Pi models.
+device:
+  layer: hifiberry-device
+  hostname: hifiberry
+  user1: hifiberry
+  # Not 1000: first-boot user setup claims that one for the person's login.
+  user1uid: 1900
+image:
+  layer: image-rpios
+  name: hifiberryos-fast
+  devid_scheme: partuuid
+  boot_part_size: 128M
+  # The root partition grows to fill the card on first start.
+  root_part_size: 112%
+ssh:
+  pubkey_only: n
+layer:
+  os: hifiberry-os

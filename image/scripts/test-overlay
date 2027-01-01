@@ -1,0 +1,182 @@
+#!/bin/bash
+# Start the built image with the RAM overlay in an emulated Pi 4 and check
+# what is kept, what is lost and that the system partition stays unchanged.
+#
+# image/scripts/test-overlay [image]     (needs sudo for loop devices)
+set -euo pipefail
+PATH=$PATH:/usr/sbin:/sbin
+cd "$(dirname "$(realpath "$0")")/.."
+img=${1:-out/hifiberryos-fast.img}
+W=$(mktemp -d "${TMPDIR:-/tmp}/overlay-test.XXXXXX")
+loop=""
+cleanup() {
+    for m in "$W"/root "$W"/boot; do mountpoint -q "$m" && sudo umount "$m"; done
+    [ -z "$loop" ] || sudo losetup -d "$loop"
+    loop=""
+}
+trap 'cleanup; [ -n "${KEEP:-}" ] || rm -rf "$W"' EXIT
+docker build -q -t hifiberryos-qemu - >/dev/null <<'D'
+FROM debian:trixie
+RUN apt-get -qq update && apt-get -qq install -y --no-install-recommends qemu-system-arm ipxe-qemu device-tree-compiler
+D
+
+# The emulated Pi 4 has 2 GB, but its kernel is told about the first 960 MB
+# only. Describe the second gigabyte, under a name the emulator leaves alone.
+add_ram() {   # add_ram DTB: writes DTB.2g
+    docker run --rm -i hifiberryos-qemu sh -ec 'cat > /t.dtb
+        [ "$(fdtget /t.dtb / "#address-cells") $(fdtget /t.dtb / "#size-cells")" = "2 1" ]
+        fdtput -c /t.dtb /upper-ram@40000000
+        fdtput -t s /t.dtb /upper-ram@40000000 device_type memory
+        fdtput -t x /t.dtb /upper-ram@40000000 reg 0 40000000 40000000
+        cat /t.dtb' < "$1" > "$1.2g"
+}
+
+echo "Preparing the card"
+cp --sparse=always "$img" "$W/card"; truncate -s 8G "$W/card"
+echo ',2G,L' | sfdisk -q --append --no-reread "$W/card" 2>/dev/null
+mkdir "$W/root" "$W/boot"
+loop=$(sudo losetup -P --show -f "$W/card")
+sudo mkfs.ext4 -q -L hbdata "${loop}p3"
+sudo mount "${loop}p2" "$W/root"; sudo mount -o ro "${loop}p1" "$W/boot"
+cp "$W/boot/kernel8.img" "$W/boot/bcm2711-rpi-4-b.dtb" "$W/"
+# What config-overlay writes to switch the overlay off. The emulator does not
+# read it, but overlay-off has to remove its own entry.
+sudo mount -o remount,rw "$W/boot"
+sudo sed -i 's#$# init=/usr/lib/hifiberry/overlay-off#' "$W/boot/cmdline.txt"
+add_ram "$W/bcm2711-rpi-4-b.dtb"
+sudo cp -r files/usr/lib/hifiberry/. "$W/root/usr/lib/hifiberry/"
+sudo cp files/usr/lib/systemd/system/hifiberry-{state,grow-root}.service "$W/root/usr/lib/systemd/system/"
+sudo mkdir -p "$W/root/etc/systemd/system/local-fs.target.wants"
+sudo ln -sf /usr/lib/systemd/system/hifiberry-state.service "$W/root/etc/systemd/system/local-fs.target.wants/"
+# Copies of overlay-off that lose power right after one of its steps.
+CUTS="copy swap clear cmdline"
+cut_at() {   # cut_at NAME PATTERN
+    sudo awk -v p="$2" '{print} !n && index($0, p) {n=1; l=1} l && !/(\|\||&&)$/ {print "echo CUT > /dev/kmsg; echo b > /proc/sysrq-trigger"; l=0} END {exit !n}' \
+        files/usr/lib/hifiberry/overlay-off | sudo tee "$W/root/usr/lib/hifiberry/off-$1" >/dev/null
+    sudo chmod +x "$W/root/usr/lib/hifiberry/off-$1"; dash -n "$W/root/usr/lib/hifiberry/off-$1"
+}
+cut_at copy 'cp -a $W/merged'; cut_at swap 'mv --exchange'
+cut_at clear 'mv -T $W/data/etc '; cut_at cmdline '    mv $W/boot/cmdline.new'
+partuuid=$(sudo blkid -o value -s PARTUUID "${loop}p2")
+sudo tee "$W/root/usr/local/sbin/overlay-report" >/dev/null <<'R'
+#!/bin/bash
+# The kernel log: the emulated serial port itself is taken by Bluetooth.
+r() { echo "REPORT $1=$2" > /dev/kmsg; }
+fs() { findmnt -no FSTYPE --mountpoint "$1" | tail -1; }
+r root "$(fs /)"; r etc "$(fs /etc)"
+r ram "$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+r ramdisk "$(findmnt -nbo SIZE / | tail -1)"
+r state "$(cat /run/hifiberry/overlay.json 2>/dev/null)"
+# Folders the mapping missed.
+missing=""
+for p in $(grep -h '^/' /usr/lib/hifiberry/persist.d/*.conf); do mountpoint -q "$p" || missing+=" $p"; done
+r unmapped "$missing"
+r shares "$(mkdir -p /data/server-share && findmnt -no FSTYPE -T /data/server-share)"
+r system "$(lsblk -nbo SIZE "$(ls /dev/mmcblk?p2)")"
+r boot "$(findmnt -no OPTIONS /boot/firmware | cut -d, -f1)"
+for f in /etc /var/lib/mpd /var/hifiberry /usr/local; do
+    r "kept$f" "$([ -e $f/overlay-marker ] && echo yes || echo no)"; echo x > $f/overlay-marker
+done
+[ -e /etc/issue.net ] && r deleted no || r deleted yes
+rm -f /etc/issue.net
+systemd-run -q --wait -p DynamicUser=yes -p StateDirectory=aas \
+    sh -c 'cat /var/lib/aas/n >/dev/null 2>&1; echo x > /var/lib/aas/n'
+r dynamicuser "$?"
+r leftover "$(ls -d /etc.new /persist/etc /persist/etc.merged 2>/dev/null | tr '\n' ' ')"
+r cmdline "$(tr ' ' '\n' < /boot/firmware/cmdline.txt | grep -c -e ^init= -e ^root=)"
+r failed "$(systemctl list-units --failed --plain --no-legend | awk '{printf "%s ", $1}')"
+r done 1
+sync
+systemctl poweroff
+R
+sudo chmod +x "$W/root/usr/local/sbin/overlay-report"
+sudo tee "$W/root/etc/systemd/system/overlay-report.service" >/dev/null <<'R'
+[Unit]
+After=basic.target systemd-tmpfiles-setup.service dbus.service hifiberry-grow-root.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/overlay-report
+[Install]
+WantedBy=multi-user.target
+R
+sudo ln -sf ../overlay-report.service "$W/root/etc/systemd/system/multi-user.target.wants/overlay-report.service"
+cleanup
+
+start() {   # start NAME CARD KERNEL-ARGUMENTS [DTB]
+    timeout 400 docker run --rm --name "overlay-test-$1-$$" -u "$(id -u)" -v "$W":/w hifiberryos-qemu \
+        qemu-system-aarch64 -M raspi4b -kernel /w/kernel8.img -dtb "/w/${4:-bcm2711-rpi-4-b.dtb.2g}" \
+        -drive "file=/w/$2,if=sd,format=raw" -display none -serial stdio -no-reboot \
+        -append "earlycon=pl011,mmio32,0xfe201000 keep_bootcon printk.devkmsg=on root=PARTUUID=$partuuid rootfstype=ext4 rootwait panic=5 $3" \
+        > "$W/$1.log" 2>&1 < /dev/null || true
+    grep -aq 'REPORT done' "$W/$1.log" || { cp "$W/$1.log" "/tmp/overlay-test-$1.log"; echo "FAIL $1: no report, see /tmp/overlay-test-$1.log"; return 1; }
+}
+bad=0
+expect() {   # expect NAME KEY VALUE
+    got=$(grep -ao "REPORT $2=.*" "$W/$1.log" | tr -d '\r' | head -1 | cut -d= -f2-)
+    if [[ "$got" == $3 ]]; then echo "ok   $1: $2 $got"; else echo "FAIL $1: $2 is '$got', expected '$3'"; bad=1; fi
+}
+system_sum() {   # checksum of partition 2
+    read -r s n < <(sfdisk -d "$W/$1" | sed -n 's/.*card2 : start= *\([0-9]*\), size= *\([0-9]*\).*/\1 \2/p')
+    dd if="$W/$1" bs=1M iflag=skip_bytes,count_bytes skip=$((s*512)) count=$((n*512)) status=none | sha256sum
+}
+I=init=/usr/lib/hifiberry/overlay-init
+
+echo "Starting: overlay twice, without a data partition, and with too little RAM"
+cp --sparse=always "$W/card" "$W/nodatacard2"; sfdisk -q --delete "$W/nodatacard2" 3 2>/dev/null
+cp --sparse=always "$W/card" "$W/lowramcard2"
+cp --sparse=always "$W/nodatacard2" "$W/newcard2"
+# Damage behind the label, so the partition is found but broken.
+cp --sparse=always "$W/card" "$W/brokencard2"
+p3=$(sfdisk -d "$W/card" | sed -n 's/.*card3 : start= *\([0-9]*\),.*/\1/p')
+dd if=/dev/urandom of="$W/brokencard2" bs=4096 seek=$((p3 / 8 + 1)) count=4000 conv=notrunc status=none
+before=$(system_sum card)
+start nodata nodatacard2 "$I" & nodata=$!
+start broken brokencard2 "$I" & broken=$!
+start lowram lowramcard2 "$I" bcm2711-rpi-4-b.dtb & lowram=$!
+# A new card, overlay off: set up, then used, then with the overlay.
+{ start new1 newcard2 "" && start new2 newcard2 "" && start new3 newcard2 "$I"; } & new=$!
+start first card "$I" && start second card "$I" || bad=1
+wait $nodata || bad=1; wait $lowram || bad=1; wait $broken || bad=1; wait $new || bad=1
+echo "Starting: overlay switched off, also with a power cut after each step"
+OFF=init=/usr/lib/hifiberry/overlay-off
+for c in off $CUTS; do cp --sparse=always "$W/card" "$W/${c}card2"; done
+jobs=()
+{ start off offcard2 "$OFF" && start off2 offcard2 "" && start on3 offcard2 "$I"; } & jobs+=($!)
+for c in $CUTS; do
+    { start "cut-$c" "${c}card2" "init=/usr/lib/hifiberry/off-$c" >/dev/null || true
+      start "after-$c" "${c}card2" "$OFF"; } & jobs+=($!)
+done
+for j in "${jobs[@]}"; do wait "$j" || bad=1; done
+[ "$before" = "$(system_sum card)" ] && echo "ok   system partition unchanged" || { echo "FAIL system partition changed"; bad=1; }
+
+for t in first second; do
+    expect $t ram '1[89]?????'; expect $t ramdisk '4????????'
+    expect $t root overlay; expect $t etc overlay; expect $t state '*active*'
+    expect $t unmapped ''; expect $t boot ro; expect $t dynamicuser 0
+done
+for k in /etc /var/lib/mpd /usr/local; do expect first "kept$k" no; done
+expect second kept/etc yes; expect second kept/var/lib/mpd yes; expect second kept/var/hifiberry yes; expect second kept/usr/local no
+expect second deleted yes
+for t in off off2 $(printf 'after-%s ' $CUTS); do
+    expect $t root ext4; expect $t etc ''; expect $t kept/etc yes; expect $t deleted yes
+    expect $t kept/var/lib/mpd yes; expect $t kept/var/hifiberry yes
+    expect $t leftover ''; expect $t cmdline 1; expect $t state ''; expect $t unmapped ''
+done
+expect off kept/usr/local no; expect off2 kept/usr/local yes
+expect on3 root overlay; expect on3 kept/etc yes; expect on3 deleted yes; expect on3 kept/usr/local yes
+for c in $CUTS; do
+    grep -aq CUT "$W/cut-$c.log" && ! grep -aq 'REPORT done' "$W/cut-$c.log" &&
+        echo "ok   cut-$c: lost power" || { echo "FAIL cut-$c: no power cut"; bad=1; }
+done
+expect new1 root ext4; expect new1 unmapped '* /var/lib/mpd *'
+expect new2 shares ext4; expect new3 shares overlay
+expect new2 system 4294967296; expect new2 root ext4; expect new2 unmapped ''; expect new2 kept/etc yes
+expect new2 kept/var/lib/mpd yes; expect new2 dynamicuser 0
+expect new3 root overlay; expect new3 unmapped ''; expect new3 kept/etc yes
+expect new3 kept/var/lib/mpd yes; expect new3 kept/var/hifiberry yes; expect new3 dynamicuser 0; expect new3 boot ro
+expect broken state '*overlay*'
+expect lowram root ext4; expect lowram state '*not enough RAM*'
+expect nodata root ext4; expect nodata state '*no data partition*'
+grep -ao 'REPORT failed.*' "$W"/*.log | sed "s#$W/##"
+grep -ah 'overlay-init:' "$W"/*.log || true
+exit $bad

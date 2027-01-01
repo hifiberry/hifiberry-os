@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Check a finished image without booting it: check-image <image>.
+
+Needs sfdisk, debugfs and mtools; image/build runs it in the build container.
+Exits 0 only if every check passes.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+FORBIDDEN = re.compile(
+    r"^(pipewire.*|wireplumber.*|libpipewire.*|libspa-.*|hifiberry-pipewire.*"
+    r"|cloud-init|udisks2|rpi-eeprom|hifiberry-bluetooth)$")
+REQUIRED = ["cifs-utils", "hifiberry-smb", "hbos-image", "aas", "hifiberry-configurator", "hifiberry-audiocontrol",
+            "hifiberry-webui", "hifiberry-mpd", "network-manager", "wpasupplicant",
+            "openssh-server", "rpi-preseed", "linux-image-rpi-v8"]
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+
+
+class Image:
+    def __init__(self, path):
+        r = run("sfdisk", "-J", path)
+        if r.returncode:
+            sys.exit(f"check-image: {path} has no partition table")
+        table = json.loads(r.stdout)["partitiontable"]
+        parts = table["partitions"]
+        if len(parts) != 2:
+            sys.exit(f"check-image: expected 2 partitions, found {len(parts)}")
+        size = table.get("sectorsize", 512)
+        self.id = table["id"].removeprefix("0x").lower()
+        self.boot = f"{path}@@{parts[0]['start'] * size}"
+        self.root = f"{path}?offset={parts[1]['start'] * size}"
+
+    def _debugfs(self, request):
+        return run("debugfs", "-R", request, self.root)
+
+    def exists(self, path):
+        return "Inode:" in self._debugfs(f"stat {path}").stdout
+
+    def read(self, path):
+        return self._debugfs(f"cat {path}").stdout
+
+    def link(self, path):
+        m = re.search(r'Fast link dest: "(.*)"', self._debugfs(f"stat {path}").stdout)
+        return m.group(1) if m else None
+
+    def names(self, path):
+        lines = self._debugfs(f"ls -p {path}").stdout.splitlines()
+        return [l.split("/")[5] for l in lines if l.count("/") >= 6]
+
+    def boot_read(self, name):
+        return run("mtype", "-i", self.boot, f"::{name}").stdout
+
+    def boot_names(self):
+        return run("mdir", "-b", "-i", self.boot, "::").stdout.split()
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    img = Image(sys.argv[1])
+    failed = 0
+
+    def check(what, ok, detail=""):
+        nonlocal failed
+        failed += not ok
+        print(("ok    " if ok else "FAIL  ") + what + (f": {detail}" if detail and not ok else ""))
+
+    installed = set(re.findall(r"^Package: (\S+)\nStatus: install ok installed$",
+                               img.read("/var/lib/dpkg/status"), re.M))
+    bad = sorted(p for p in installed if FORBIDDEN.match(p))
+    check("no unwanted packages", bool(installed) and not bad, " ".join(bad) or "no package list")
+    missing = [p for p in REQUIRED if p not in installed]
+    check("required packages", not missing, " ".join(missing))
+    status = img.read("/var/lib/dpkg/status")
+    broken = re.findall(r"^Package: (\S+)\nStatus: install (?!ok installed)(.*)$", status, re.M)
+    check("all packages configured", not broken, str(broken))
+
+    cmdline = img.boot_read("cmdline.txt")
+    check("root by PARTUUID", f"root=PARTUUID={img.id}-02" in cmdline, cmdline.strip())
+    check("quiet boot, no serial console",
+          "quiet" in cmdline.split() and "console=serial" not in cmdline, cmdline.strip())
+    config = img.boot_read("config.txt")
+    lines = [l.strip() for l in config.splitlines()]
+    for want in ("camera_auto_detect=0", "display_auto_detect=0", "disable_poe_fan=1",
+                 "force_eeprom_read=0", "dtparam=i2c_arm=on", "dtparam=spi=on",
+                 "dtparam=audio=off"):
+        check(f"config.txt {want}", want in lines)
+    check("no initramfs", "auto_initramfs=1" not in lines
+          and not any("initramfs" in n or "initrd" in n for n in img.boot_names()))
+
+    check("kernel on the boot partition", "kernel8.img" in " ".join(img.boot_names()))
+    check("kernel updates create no initramfs",
+          not img.exists("/etc/kernel/postinst.d/initramfs-tools"))
+
+    check("player user", img.read("/etc/hifiberry.user").strip() == "hifiberry")
+    shadow = dict(l.split(":")[:2] for l in img.read("/etc/shadow").splitlines() if ":" in l)
+    check("no password logins", all(v.startswith(("!", "*")) for v in shadow.values()) and shadow)
+    check("player user lingers", img.exists("/var/lib/systemd/linger/hifiberry"))
+
+    wants = "/etc/systemd/system/multi-user.target.wants/"
+    check("aas chosen", img.read("/etc/hifiberry/audio-server").strip() == "aas")
+    for unit in ("aas.service", "nginx.service", "audiocontrol.service", "hifiberry-grow-root.service"):
+        check(f"{unit} enabled", img.link(wants + unit) is not None or img.exists(wants + unit))
+    state = "/etc/systemd/system/local-fs.target.wants/hifiberry-state.service"
+    check("settings area mapped at start", img.link(state) is not None or img.exists(state))
+    check("settings database in the settings area",
+          img.link("/var/hifiberry") == "lib/hifiberry/configurator"
+          and img.exists("/var/lib/hifiberry/configurator"))
+    check("RAM overlay off by default", "init=" not in cmdline)
+    check("RAM overlay can be switched", img.exists("/usr/bin/config-overlay")
+          and img.exists("/usr/lib/hifiberry/overlay-init")
+          and img.exists("/usr/lib/hifiberry/overlay-off"))
+    check("nginx tries again if it cannot start",
+          "Restart=on-failure" in img.read("/usr/lib/systemd/system/nginx.service.d/restart.conf"))
+    check("the settings page does not depend on a name lookup",
+          "http://localhost" not in img.read("/etc/nginx/hifiberry-api.d/hifiberry-config.nginx"))
+    check("no installing into the RAM overlay",
+          "overlay-guard" in img.read("/etc/dpkg/dpkg.cfg.d/hifiberry-overlay")
+          and img.exists("/usr/lib/hifiberry/overlay-guard"))
+    check("log of a failed start is kept", img.link(
+        "/etc/systemd/system/timers.target.wants/hifiberry-failed-log.timer") is not None)
+    check("aas needs a confirmed volume first",
+          "Requires=config-boot.service" in img.read("/etc/systemd/system/aas.service.d/10-config-boot.conf")
+          and img.exists("/usr/bin/config-boot")
+          and img.exists("/usr/lib/systemd/system/config-boot.service"))
+    for path in ("systemd/system/config-detect.service", "systemd/system/volume-restore.service",
+                 "systemd/system/aas-config.service", "systemd/system/alsa-restore.service",
+                 "udev/rules.d/90-alsa-restore.rules"):
+        check(f"{path.split('/')[-1]} masked", img.link("/etc/" + path) == "/dev/null")
+    check("nothing waits for the network", not img.exists(
+        "/etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service"))
+    ca, login = os.environ.get("SSH_CA", ""), os.environ.get("SSH_LOGIN", "")
+    if ca:
+        user, dest = login.split("@")
+        check("certificate login for the test user only",
+              img.read("/etc/ssh/user_ca.pub").strip() == ca
+              and [n for n in img.names("/etc/ssh/principals") if n not in (".", "..")] == [user]
+              and img.read(f"/etc/ssh/principals/{user}") == f"{dest}:{user}\n"
+              and img.exists("/etc/ssh/revoked_keys")
+              and "TrustedUserCAKeys /etc/ssh/user_ca.pub"
+              in img.read("/etc/ssh/sshd_config.d/50-user-ca.conf")
+              and f"\n{user}:" in img.read("/etc/passwd")
+              and f"\n{user}:!" in img.read("/etc/shadow"))
+    else:
+        check("no test login", not img.exists("/etc/ssh/user_ca.pub")
+              and not img.exists("/etc/ssh/sshd_config.d/50-user-ca.conf")
+              and not img.exists("/etc/sudoers.d/020_test-login"))
+    check("no identity baked in",
+          not [n for n in img.names("/etc/ssh") if n.startswith("ssh_host_")]
+          and img.read("/etc/machine-id").strip() in ("", "uninitialized"))
+
+    print(f"{failed} check(s) failed" if failed else "all checks passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

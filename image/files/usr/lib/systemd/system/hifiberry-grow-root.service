@@ -1,0 +1,19 @@
+[Unit]
+Description=Set up the partitions for the size of the card, once
+After=aas.service nginx.service
+ConditionPathExists=!/var/lib/hifiberry/root-grown
+
+# A read error on a worn card is often gone at the next try. After that, the
+# next start tries again.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hifiberry/grow-root
+IOSchedulingClass=idle
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Called by image/build inside the build container.
+set -euo pipefail
+if [ "${1:-}" != namespaced ]; then
+    exec unshare --user --mount --map-users=all --map-groups=all bash "$0" namespaced
+fi
+mount -t binfmt_misc none /proc/sys/fs/binfmt_misc
+cat /usr/lib/binfmt.d/qemu-aarch64.conf > /proc/sys/fs/binfmt_misc/register
+
+install -d -o builder /work /work/meta /work/build
+cp -r /image /work/src
+rm -rf /work/src/out
+cp -r /meta /work/meta/src
+(cd /work/meta/src && chmod +x debian/rules && dpkg-buildpackage -b -us -uc -d)
+install -D -t /work/src/debs /work/meta/hbos-image_*_all.deb
+
+args=()
+[ -z "${SSH_KEY:-}" ] || args=(-- "IGconf_ssh_pubkey_user1=$SSH_KEY" IGconf_device_user1sudo=nopasswd)
+if [ -n "${SSH_CA:-}" ]; then
+    user=${SSH_LOGIN%@*}
+    ssh=/work/src/files/etc/ssh
+    install -d -m 755 "$ssh/principals" "$ssh/sshd_config.d"
+    echo "$SSH_CA" > "$ssh/user_ca.pub"
+    echo "${SSH_LOGIN#*@}:$user" > "$ssh/principals/$user"
+    cat > "$ssh/sshd_config.d/50-user-ca.conf" <<'EOF'
+# Test image: log in with a certificate of this CA.
+TrustedUserCAKeys /etc/ssh/user_ca.pub
+AuthorizedPrincipalsFile /etc/ssh/principals/%u
+RevokedKeys /etc/ssh/revoked_keys
+EOF
+fi
+chown -R builder: /work
+cd /work
+runuser -u builder -- /opt/rpi-image-gen/rpi-image-gen build \
+    -S /work/src -B /work/build -c hifiberry.yaml "${args[@]}"
+img=$(find /work/build -name hifiberryos-fast.img -print -quit)
+[ -n "$img" ] || { echo "no image was produced" >&2; exit 1; }
+# Under another name until it has passed, so a failed image can be looked at.
+install -m 0644 -o "${OWNER%:*}" -g "${OWNER#*:}" "$img" /out/unchecked.img
+/work/src/scripts/check-image /out/unchecked.img
+mv /out/unchecked.img /out/hifiberryos-fast.img

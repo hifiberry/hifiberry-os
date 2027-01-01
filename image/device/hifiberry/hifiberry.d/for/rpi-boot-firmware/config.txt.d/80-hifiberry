@@ -1,0 +1,10 @@
+
+[pi5]
+dtoverlay=nospi10
+
+[all]
+dtparam=i2c_arm=on
+dtparam=spi=on
+disable_poe_fan=1
+# HiFiBerry OS detects the card itself and writes its overlay below.
+force_eeprom_read=0

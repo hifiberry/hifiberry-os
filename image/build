@@ -1,0 +1,34 @@
+#!/bin/bash
+# Build the fast-boot image:
+#   image/build [--ssh-ca CA-public-key-file USER@DESTINATION] [ssh-public-key-file]
+#
+# With a key, the player user can log in with it. With --ssh-ca, the image
+# gets a login user USER, who can only log in with a certificate of that CA for
+# the principal "DESTINATION:USER". Both get sudo without a password: for test
+# images only.
+# The image is written to image/out/.
+#
+# Runs in a container. arm64 emulation is registered in a user namespace
+# inside it, so the build machine's own binfmt settings are not touched.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+key="" ca="" login=""
+if [ "${1:-}" = --ssh-ca ]; then
+    [ $# -ge 3 ] || { echo "--ssh-ca needs a public key file and user@destination" >&2; exit 1; }
+    ca=$(cat "$2") login=$3
+    [[ $ca =~ ^ssh-ed25519\ AAAA[^$'\n']*$ ]] || { echo "$2 is not one Ed25519 public key" >&2; exit 1; }
+    [[ $login =~ ^[a-z][a-z0-9_-]*@[A-Za-z0-9._-]+$ ]] || { echo "$login is not user@destination" >&2; exit 1; }
+    shift 3
+fi
+if [ $# -gt 0 ]; then
+    grep -qE '^(ssh|ecdsa)-' "$1" || { echo "$1 is not an SSH public key" >&2; exit 1; }
+    key=$(cat "$1")
+fi
+mkdir -p out
+docker build -t hifiberryos-image-build - < Dockerfile
+docker run --rm --cap-add SYS_ADMIN \
+    --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+    --security-opt systempaths=unconfined \
+    -e SSH_KEY="$key" -e SSH_CA="$ca" -e SSH_LOGIN="$login" -e OWNER="$(id -u):$(id -g)" \
+    -v "$PWD":/image:ro -v "$PWD/../packages/hifiberryos/src":/meta:ro -v "$PWD/out":/out \
+    hifiberryos-image-build bash /image/scripts/build-in-container

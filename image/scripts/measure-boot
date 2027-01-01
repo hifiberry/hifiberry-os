@@ -1,0 +1,52 @@
+#!/bin/bash
+# Show how long a running device needed to start:
+#   image/scripts/measure-boot [--restarts N] USER@HOST [ssh options]
+#
+# Seconds since the start of the kernel; the time the boot loader needs is not
+# included. "-" means that the service is not there or did not start.
+#   aas    sound can be played     config  settings API
+#   api    player API answers      web     web interface
+#   ssh    login                   all     systemd has finished starting
+# With --restarts, the device is restarted N times and each start is measured.
+# Needs sudo without a password on the device.
+set -euo pipefail
+restarts=0
+if [ "${1:-}" = --restarts ]; then
+    restarts=${2:-}; shift 2 || true
+    [[ $restarts =~ ^[1-9][0-9]?$ ]] || { echo "--restarts needs a number from 1 to 99" >&2; exit 2; }
+fi
+[[ ${1:-} == *@* ]] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+host=$1; shift
+on() { ssh -o BatchMode=yes -o ConnectTimeout=3 -o LogLevel=ERROR "$@" "$host" bash -s; }
+
+row() {
+    on "$@" <<'R'
+export LC_ALL=C
+state=$(timeout 90 systemctl is-system-running --wait)
+unit() { systemctl show -p ActiveEnterTimestampMonotonic --value "$1" | awk '$1 > 0 {printf "%.1f", $1/1e6; f=1} END {if (!f) printf "-"}'; }
+# The first time a line was logged, for services that are ready later than
+# systemd regards them as started.
+logged() { sudo journalctl -b -o short-monotonic --no-pager -u "$1" | grep -m1 -- "$2" | sed 's/^\[ *//' | awk '{printf "%.1f", $1; f=1} END {if (!f) printf "-"}'; }
+all=$(systemctl show -p FinishTimestampMonotonic --value | awk '$1 > 0 {printf "%.1f", $1/1e6; f=1} END {if (!f) printf "-"}')
+printf '%6s %6s %6s %6s %6s %6s  %s, root %s, volume %s, failed: %s\n' \
+    "$(logged aas 'card hw:.* open')" "$(logged audiocontrol 'Rocket has launched')" \
+    "$(unit nginx)" "$(unit config-server)" "$(unit ssh)" "$all" "$state" "$(findmnt -no FSTYPE /)" \
+    "$(amixer -c0 sget Digital 2>/dev/null | grep -oE '\[-?[0-9.]+dB\]' | head -1 | tr -d '[]')" \
+    "$(systemctl list-units --failed --plain --no-legend | awk '{printf "%s ", $1; f=1} END {if (!f) printf "none"}')"
+R
+}
+bootid() { on "$@" <<< 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true; }
+
+printf '%6s %6s %6s %6s %6s %6s\n' aas api web config ssh all
+[ "$restarts" -gt 0 ] || { row "$@"; exit; }
+for _ in $(seq "$restarts"); do
+    old=$(bootid "$@")
+    [ -n "$old" ] || { echo "$host cannot be reached" >&2; exit 1; }
+    on "$@" <<< 'sync; sudo systemctl reboot' >/dev/null 2>&1 || true
+    end=$((SECONDS + 180)) new=""
+    until [ -n "$new" ] && [ "$new" != "$old" ]; do
+        [ $SECONDS -lt $end ] || { echo "$host did not come back within 3 minutes" >&2; exit 1; }
+        sleep 2; new=$(bootid "$@")
+    done
+    row "$@"
+done

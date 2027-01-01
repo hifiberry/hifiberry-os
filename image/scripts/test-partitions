@@ -1,0 +1,60 @@
+#!/bin/bash
+# Test the first-start partitioning on loop devices of several sizes, cut off
+# after every step and repeated.     (needs sudo for loop devices)
+set -uo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
+PATH=$PATH:/usr/sbin:/sbin
+W=$(mktemp -d "${TMPDIR:-/tmp}/part-test.XXXXXX")
+trap 'for l in $(sudo losetup -nO NAME,BACK-FILE | grep "$W" | cut -d" " -f1); do sudo losetup -d "$l"; done; rm -rf "$W"' EXIT
+# Commands grow-root changes the disk with; each can be the last one that runs.
+STEPS="sfdisk partx resize2fs mkfs.ext4 e2label"
+
+case_() {   # case_ NAME SIZE CUT LAYOUT -- runs in the background, prints one line
+    local name=$1 size=$2 cut=$3 layout=$4 L out rc=0 bin=$W/$1.bin
+    truncate -s "$size" "$W/$name"
+    printf 'label: dos\nlabel-id: 0x1234abcd\n8192,128M,c\n270336,64M,83\n%s' \
+        "$([ "$layout" = foreign ] && echo '20971520,64M,83')" | sfdisk -q "$W/$name"
+    L=$(sudo losetup -P --show -f "$W/$name")
+    sudo mkfs.ext4 -q "${L}p2"
+    # A card written again: settings of the earlier installation still lie where
+    # the settings partition will start.
+    [ "$layout" = reused ] && sudo mkfs.ext4 -q -F -L hbdata -U 11111111-2222-3333-4444-555555555555 \
+        -E offset=$(((270336 + 8388608) * 512)) "$L" 64M
+    [ "$layout" = foreign ] && sudo mkfs.ext4 -q -L mine "${L}p3"
+    if [ "$cut" != none ]; then
+        # A power cut right after this command: nothing after it runs.
+        mkdir "$bin"
+        printf '#!/bin/sh\n%s "$@"\nrc=$?\ncase "$*" in -d*) exit $rc;; esac\nkill -9 $PPID; sleep 1\n' "$(command -v "$cut")" > "$bin/$cut"
+        chmod +x "$bin/$cut"
+        sudo env "PATH=$bin:$PATH" DISK="$L" ROOT_FS_DEVICE="${L}p2" files/usr/lib/hifiberry/grow-root >/dev/null 2>&1
+        sleep 1
+        sudo losetup -d "$L"; L=$(sudo losetup -P --show -f "$W/$name")
+    fi
+    out=$(sudo env "PATH=$PATH" DISK="$L" ROOT_FS_DEVICE="${L}p2" files/usr/lib/hifiberry/grow-root 2>&1) || rc=$?
+    # A second complete run must change nothing.
+    local once twice
+    once=$(sfdisk -d "$W/$name"; sudo blkid -p "${L}p3" 2>/dev/null)
+    sudo env "PATH=$PATH" DISK="$L" ROOT_FS_DEVICE="${L}p2" files/usr/lib/hifiberry/grow-root >/dev/null 2>&1 || rc=9
+    twice=$(sfdisk -d "$W/$name"; sudo blkid -p "${L}p3" 2>/dev/null)
+    [ "$once" = "$twice" ] || rc=8
+    sudo e2fsck -fn "${L}p2" >/dev/null 2>&1 || rc=7
+    [ ! -b "${L}p3" ] || sudo e2fsck -fn "${L}p3" >/dev/null 2>&1 || rc=6
+    [ "$(sudo blkid -p -o value -s UUID "${L}p3" 2>/dev/null)" != 11111111-2222-3333-4444-555555555555 ] || rc=5
+    echo "$name rc=$rc id=$(sudo blkid -o value -s PARTUUID "${L}p2") system=$(( $(sudo blockdev --getsize64 "${L}p2") >> 20 ))M fs=$(( $(sudo dumpe2fs -h "${L}p2" 2>/dev/null | awk '/^Block count/{print $3}') * $(sudo dumpe2fs -h "${L}p2" 2>/dev/null | awk '/^Block size/{print $3}') >> 20 ))M label=$(sudo blkid -p -o value -s LABEL "${L}p3" 2>/dev/null || true)" > "$W/$name.result"
+    [ "$rc" = 0 ] || echo "$out" >> "$W/$name.result"
+}
+want() { grep -qE "$2" "$W/$1.result" && echo "ok   $(head -1 "$W/$1.result")" || { echo "FAIL $1: expected $2"; cat "$W/$1.result"; bad=1; }; }
+bad=0
+case_ 4gb 3900M none plain & case_ 8gb 7600M none plain & case_ 32gb 30G none plain & case_ foreign 30G none foreign &
+case_ reused 30G none reused & case_ reused-cut 30G sfdisk reused &
+for s in $STEPS; do case_ "cut-$s" 30G "$s" plain & done
+case_ small-cut 3900M resize2fs plain &
+wait
+full='rc=0 id=1234abcd-02 system=4096M fs=4096M label=hbdata$'
+want 4gb 'rc=0 id=1234abcd-02 system=37..M fs=37..M label=$'
+want small-cut 'rc=0 id=1234abcd-02 system=37..M fs=37..M label=$'
+want 8gb "$full"; want 32gb "$full"
+want reused "$full"; want reused-cut "$full"
+want foreign 'rc=0 id=1234abcd-02 system=64M fs=64M label=mine$'
+for s in $STEPS; do want "cut-$s" "$full"; done
+exit $bad

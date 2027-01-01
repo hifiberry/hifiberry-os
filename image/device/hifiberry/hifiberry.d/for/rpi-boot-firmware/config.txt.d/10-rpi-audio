@@ -1,0 +1,3 @@
+
+# Sound comes from the HiFiBerry card only
+dtparam=audio=off

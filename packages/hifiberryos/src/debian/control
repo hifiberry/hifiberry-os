@@ -8,7 +8,7 @@ Homepage: https://hifiberry.com/os
 
 Package: hbos-test
 Architecture: all
-Depends: hifiberry-configurator,
+Depends: hifiberry-configurator (>= 2.22.0),
          hifiberry-eeprom,
          hifiberry-testtools,
          hifiberry-webui
@@ -26,7 +26,7 @@ Description: HiFiBerry OS testing meta-package
 
 Package: hbos-minimal
 Architecture: all
-Depends: hifiberry-configurator,
+Depends: hifiberry-configurator (>= 2.22.0),
          hifiberry-eeprom,
          hifiberry-dsp,
          hifiberry-dspprofiles,
@@ -67,7 +67,7 @@ Description: HiFiBerry OS minimal meta-package
 
 Package: hbos-full
 Architecture: all
-Depends: hifiberry-configurator,
+Depends: hifiberry-configurator (>= 2.22.0),
          hifiberry-eeprom,
          hifiberry-dsp,
          hifiberry-dspprofiles,
@@ -105,3 +105,23 @@ Description: HiFiBerry OS full meta-package
  published as extensions instead, installable on demand from the web
  interface, so a full install no longer carries players the user may never
  enable. AES67 input is now part of aas, the alternative audio server.
+
+Package: hbos-image
+Architecture: all
+Depends: hifiberry-configurator (>= 2.22.0),
+         hifiberry-eeprom,
+         hifiberry-dsp,
+         hifiberry-dspprofiles,
+         hifiberry-audiocontrol,
+         hifiberry-webui,
+         hifiberry-auth,
+         hifiberry-mpd,
+         aas (>= 0.4.0),
+         libasound2-plugin-aas,
+         bluez,
+         i2c-tools
+Description: HiFiBerry OS fast-boot image meta-package
+ This meta-package provides what the fast-booting HiFiBerry OS image
+ contains. aas is the only audio server: nothing here pulls in PipeWire.
+ Players other than MPD, and Bluetooth audio, are extensions, installable
+ from the web interface.

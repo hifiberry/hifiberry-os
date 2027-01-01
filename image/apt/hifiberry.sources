@@ -1,0 +1,5 @@
+X-IG-Signed-By: /usr/share/keyrings/hifiberry-archive-keyring.gpg
+Types: deb
+URIs: https://debianrepo.hifiberry.com
+Suites: trixie
+Components: main

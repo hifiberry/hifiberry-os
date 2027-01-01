@@ -1,0 +1,73 @@
+# METABEGIN
+# X-Env-Layer-Name: hifiberry-os
+# X-Env-Layer-Category: distribution
+# X-Env-Layer-Desc: The HiFiBerry OS fast-boot system with aas as the only
+#  audio server.
+# X-Env-Layer-Version: 1.0.0
+# X-Env-Layer-Requires: debian-trixie-arm64,rpi-debian-trixie,rpi-misc-skel,
+#  systemd-min,network-manager,openssh-server,systemd-timesyncd,
+#  wireless-regulatory,ca-certificates,rpi-preseed,device-user-admin
+# METAEND
+---
+mmdebstrap:
+  mirrors:
+    - ${SRCROOT}/apt/hifiberry.sources
+  setup-hooks:
+    - install -D -m 0644 "$SRCROOT/apt/hifiberry-archive-keyring.gpg" "$1/usr/share/keyrings/hifiberry-archive-keyring.gpg"
+    - cp "$SRCROOT/apt/hifiberry-archive-keyring.gpg" "$IGconf_sys_apt_keydir/"
+  packages:
+    - alsa-utils
+    - cifs-utils
+    - dbus-user-session
+    - e2fsprogs
+    - fdisk
+    - iputils-ping
+    - kmod
+    - libpam-systemd
+    - logrotate
+    - procps
+    - raspi-utils-core
+    - raspi-utils-dt
+    - wpasupplicant
+  customize-hooks:
+    - rsync -a --chown=root:root "$SRCROOT/files/" "$1/"
+    - |-
+      set -eu
+      # Test images only, see image/build --ssh-ca.
+      [ -f "$1/etc/ssh/user_ca.pub" ] || exit 0
+      login=$(ls "$1/etc/ssh/principals")
+      chroot "$1" id "$login" >/dev/null 2>&1 || chroot "$1" useradd -m -s /bin/bash -G adm,audio "$login"
+      echo "$login ALL=(ALL) NOPASSWD: ALL" > "$1/etc/sudoers.d/020_test-login"
+      chmod 0440 "$1/etc/sudoers.d/020_test-login"
+      # sshd refuses every key if the list of revoked ones is missing.
+      chroot "$1" ssh-keygen -q -k -f /etc/ssh/revoked_keys
+    - |-
+      set -eu
+      # Before the packages: their scripts look the player user up here.
+      user=$IGconf_device_user1
+      echo "$user" > "$1/etc/hifiberry.user"
+      for grp in audio video render input gpio i2c spi plugdev netdev; do
+        chroot "$1" getent group "$grp" >/dev/null || chroot "$1" groupadd -r "$grp"
+        chroot "$1" usermod -a -G "$grp" "$user"
+      done
+      install -d "$1/var/lib/systemd/linger"
+      touch "$1/var/lib/systemd/linger/$user"
+    - |-
+      set -eu
+      # hbos-image, and any package put into image/debs/ to be tried out.
+      install -d "$1/tmp/debs"
+      install -m 0644 "$SRCROOT"/debs/*.deb "$1/tmp/debs/"
+      chroot "$1" sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/debs/*.deb'
+      rm -r "$1/tmp/debs"
+      chroot "$1" /usr/sbin/hifiberry-audio-server set aas
+      chroot "$1" systemctl enable hifiberry-grow-root.service hifiberry-state.service hifiberry-failed-log.timer
+      # config-boot does the work of these. ALSA's own restore runs late from
+      # udev and would change the volume after it has been set.
+      chroot "$1" systemctl mask config-detect.service volume-restore.service aas-config.service alsa-restore.service
+      install -d "$1/etc/udev/rules.d"
+      ln -s /dev/null "$1/etc/udev/rules.d/90-alsa-restore.rules"
+      chroot "$1" systemctl disable NetworkManager-wait-online.service e2scrub_reap.service
+    - |-
+      set -eu
+      # Brought in by the build tool; the boot loader is not updated at boot.
+      chroot "$1" env DEBIAN_FRONTEND=noninteractive apt-get purge -y --autoremove rpi-eeprom

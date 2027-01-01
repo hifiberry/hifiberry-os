@@ -1,0 +1,13 @@
+#!/bin/sh
+# dpkg runs this before it changes anything.
+[ -e /run/hifiberry/overlay-active ] || exit 0
+cat >&2 <<'T'
+
+The RAM overlay is on: this change would be gone after the next restart.
+To install or update packages, run
+    sudo config-overlay maintenance --restart
+and when finished
+    sudo config-overlay on --restart
+
+T
+exit 1

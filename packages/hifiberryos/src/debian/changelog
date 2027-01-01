@@ -1,3 +1,10 @@
+hifiberryos-meta (0.18) unstable; urgency=medium
+
+  * New package hbos-image: the content of the fast-boot image. It uses aas
+    as the only audio server and does not pull in PipeWire.
+
+ -- HiFiBerry <support@hifiberry.com>  Fri, 01 Jan 2027 19:53:04 +0100
+
 hifiberryos-meta (0.17) unstable; urgency=medium
 
   * hbos-minimal and hbos-full: accept hifiberry-ampd in place of

@@ -1,0 +1,62 @@
+#!/bin/sh
+# First start: grow the system partition and create the data partition.
+#
+# Cards of 8 GB and more: 4 GB for the system, the rest for settings and
+# libraries. Smaller cards: the system partition fills the card.
+# Every step can be repeated, so a power cut at any point is made up for at the
+# next start. Tests set DISK and ROOT_FS_DEVICE.
+set -eu
+SYSTEM_SECTORS=$((4 * 1024 * 1024 * 2))      # 4 GiB
+MIN_DISK_SECTORS=$((7 * 1000 * 1000 * 2))    # "8 GB" cards are often smaller
+
+if [ -n "${DISK:-}" ]; then
+    root=$ROOT_FS_DEVICE disk=$DISK
+else
+    root=$(findmnt -no SOURCE /)
+    # Not on a card, for example a network root: nothing to do.
+    [ -b "$root" ] || exit 0
+    disk=/dev/$(lsblk -no PKNAME "$root")
+fi
+part_name() { case $disk in *[0-9]) echo "${disk}p$1" ;; *) echo "$disk$1" ;; esac; }
+data=$(part_name 3)
+
+total=$(blockdev --getsz "$disk")
+table=$(sfdisk -d "$disk")
+start=$(echo "$table" | sed -n "s#^$root : start= *\([0-9]*\),.*#\1#p")
+size=$(echo "$table" | sed -n "s#^$root : .*size= *\([0-9]*\),.*#\1#p")
+count=$(echo "$table" | grep -c '^/dev/')
+
+if [ "$count" = 2 ] && [ "$total" -ge $MIN_DISK_SECTORS ] && [ "$size" -le $SYSTEM_SECTORS ]; then
+    next=$((start + SYSTEM_SECTORS))
+    # The image may have been written over an earlier installation, whose
+    # settings partition started at the same place: a new card starts empty.
+    dd if=/dev/zero of="$disk" bs=512 seek=$next count=2048 conv=notrunc,fsync 2>/dev/null
+    # Both changes in one write of the partition table: all or nothing.
+    { echo "$table" | sed "s#^\($root : .*size= *\)[0-9]*,#\1$SYSTEM_SECTORS,#"
+      echo "$data : start=$next, type=83"
+    } | sfdisk -q --no-reread --no-tell-kernel "$disk"
+    sync
+elif [ "$count" = 2 ] && [ "$total" -lt $MIN_DISK_SECTORS ]; then
+    # Fails when there is nothing to grow, which is fine.
+    echo ', +' | sfdisk -q --no-reread --no-tell-kernel -N 2 "$disk" || true
+    sync
+fi
+# The kernel's view, also after a start that was cut off before this point.
+partx -u "$disk" || partx -a "$disk" || true
+resize2fs "$root"
+
+if [ -b "$data" ]; then
+    # hbdata only once complete. Never touch a file system we did not make.
+    udevadm settle -t 5 2>/dev/null || true
+    label=$(blkid -p -o value -s LABEL "$data" || true)
+    type=$(blkid -p -o value -s TYPE "$data" || true)
+    if [ "$label" = hbdata-new ] || [ -z "$type$label" ]; then
+        mkfs.ext4 -q -F -m 1 -E nodiscard -L hbdata-new "$data"
+        sync
+        e2label "$data" hbdata
+        sync
+    fi
+fi
+[ -n "${DISK:-}" ] && exit 0
+mkdir -p /var/lib/hifiberry
+touch /var/lib/hifiberry/root-grown

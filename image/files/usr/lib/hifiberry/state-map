@@ -1,0 +1,63 @@
+# Shell functions for the settings area on the data partition.
+
+# partition NUMBER: print this partition of the disk the system started from.
+partition() {
+    while read -r id parent dev root point rest; do
+        [ "$point" = / ] || continue
+        for f in "/sys/dev/block/$dev"/../*/partition; do
+            [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
+            f=${f%/partition}
+            echo "/dev/${f##*/}"
+            return 0
+        done
+    done < /proc/self/mountinfo
+    return 1
+}
+
+# data_partition: print the data partition. Only one that is completely set up
+# has this label.
+data_partition() {
+    p3=$(partition 3) && [ "$(blkid -o value -s LABEL "$p3")" = hbdata ] && echo "$p3"
+}
+
+# mount_data PARTITION DIRECTORY: mount it, repairing it only if that fails.
+mount_data() {
+    mount -t ext4 -o noatime "$1" "$2" && return 0
+    e2fsck -p "$1"
+    [ $? -le 1 ] && mount -t ext4 -o noatime "$1" "$2"
+}
+
+# state_paths ROOT: the declared folders, parents first.
+state_paths() {
+    cat "$1"/usr/lib/hifiberry/persist.d/*.conf 2>/dev/null | sort -u |
+    while IFS= read -r p; do
+        case $p in
+            ''|'#'*) ;;
+            */../*|*/..|*/./*|*/.|*//*|*/|[!/]*) echo "ignored folder: $p" >&2 ;;
+            *) echo "$p" ;;
+        esac
+    done
+}
+
+# map_state ROOT DATA: mount every declared folder over its place in ROOT.
+# A folder the area does not have yet is copied there first, under a
+# temporary name, so an interrupted copy is never used.
+map_state() {
+    # Reached only through the mapped places, which keep their own rights.
+    mkdir -p "$2/state" && chmod 700 "$2/state" || return 1
+    for p in $(state_paths "$1"); do
+        s=$2/state$p
+        if [ ! -d "$s" ]; then
+            mkdir -p "${s%/*}" || return 1
+            rm -rf "$s.new"
+            if [ -d "$1$p" ]; then
+                cp -a "$1$p" "$s.new" || return 1
+            else
+                mkdir "$s.new" || return 1
+            fi
+            sync -f "$s.new" && mv -T "$s.new" "$s" || return 1
+        fi
+        [ -d "$1$p" ] || mkdir -p "$1$p" || return 1
+        mount --bind "$s" "$1$p" || return 1
+    done
+}
