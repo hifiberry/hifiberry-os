@@ -4,7 +4,6 @@ HiFiBerry OS relies on community maintainers to keep its player integrations wor
 
 - **Spotify** (librespot)
 - **Airplay** (shairport-sync)
-- **Squeezelite** (LMS client)
 
 ## What does a maintainer do?
 
@@ -21,7 +20,6 @@ Maintaining a player requires that you actively use the service you are responsi
 
 - **Spotify maintainer** — you need an active Spotify Premium subscription and regularly stream music through librespot on HiFiBerry hardware.
 - **Airplay maintainer** — you need Apple hardware (iPhone, iPad, Mac, or Apple TV) to test AirPlay 1 and AirPlay 2 streaming and multi-room scenarios.
-- **Squeezelite maintainer** — you need a running Logitech Media Server (LMS) instance and regularly use it to play music through squeezelite on HiFiBerry hardware.
 
 ## What we provide
 
