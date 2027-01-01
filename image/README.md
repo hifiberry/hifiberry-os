@@ -17,8 +17,6 @@ checked at the end and written to `image/out/hifiberryos-fast.img`.
 - Packages come from the HiFiBerry repository. A `.deb` in `image/debs/` is used
   instead of the published one, to try it out. Neither that folder nor
   `image/out/` is in git.
-- hifiberry-configurator 2.22.0 or later and hifiberry-smb are needed. Until they
-  are published, put their packages into `image/debs/`.
 
 For test images only, as both allow sudo without a password:
 
@@ -68,6 +66,8 @@ the overlay, the log is kept in `/persist/logs`.
     image/scripts/check-image image/out/hifiberryos-fast.img  # also part of the build
     image/scripts/test-partitions   # first start, card sizes, power cuts
     image/scripts/test-overlay      # emulated Raspberry Pi 4 with the overlay
+    image/scripts/measure-boot user@host  # start times of a running device
 
-The last two need sudo for loop devices. The emulator has no sound card, so
-`config-boot` fails there, which is expected.
+`test-partitions` and `test-overlay` need sudo for loop devices. The emulator has
+no sound card, so `config-boot` fails there, which is expected.
+`measure-boot --restarts 5` restarts the device five times and measures each start.
