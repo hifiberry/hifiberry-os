@@ -1,0 +1,13 @@
+#!/bin/bash
+set -e
+
+# On a running system MPD has to start once it is installed, as when it takes
+# the place of hifiberry-ampd. postinst cannot tell that from an update: where
+# the configuration of an earlier installation is left, it gets that version.
+if [ "$1" = install ] && [ -d /run/systemd/system ]; then
+    touch /run/hifiberry-mpd.start
+fi
+
+#DEBHELPER#
+
+exit 0

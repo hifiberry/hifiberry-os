@@ -1,3 +1,12 @@
+hifiberry-mpd (0.24.13.8) stable; urgency=medium
+
+  * Start MPD when the package is installed on a running system. Where it took
+    the place of hifiberry-ampd, there was no player until the next reboot.
+  * Take the place of Debian's mpc. Both packages hold /usr/bin/mpc, so with
+    mpc installed the installation stopped with an error.
+
+ -- HiFiBerry <support@hifiberry.com>  Fri, 01 Jan 2027 10:50:34 +0000
+
 hifiberry-mpd (0.24.13.7) stable; urgency=medium
 
   * mpd.service: do not start for root (hifiberry-os#695). The unit is enabled
