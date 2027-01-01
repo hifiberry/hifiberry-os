@@ -1,0 +1,33 @@
+name: package tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3-pytest
+      - name: Test the programs in packages/
+        run: python3 -m pytest tests -v
+      - name: Test usbaudio
+        working-directory: packages/usbaudio/src
+        run: python3 -m pytest tests -v
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Runs itself in a debian:trixie container
+      - name: Test the squeezelite start script
+        run: tests/start-squeezelite.sh
