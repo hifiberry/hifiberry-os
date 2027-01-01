@@ -20,6 +20,7 @@ python3 scripts/git-repo-sync.py --root /home/matuschd/hifiberry-os --include-di
 | `packages/dspprofiles/dspprofiles` | https://github.com/hifiberry/dspprofiles | `master` | DSP profile definitions |
 | `packages/dsptoolkit/hifiberry-dsp` | https://github.com/hifiberry/hifiberry-dsp | `master` | DSP management toolkit |
 | `packages/hifiberry-auth/hifiberry-auth` | https://github.com/hifiberry/hifiberry-auth | `main` | System-wide authentication gateway (nginx `auth_request` backend) |
+| `packages/hifiberry-smb/hifiberry-smb` | https://github.com/hifiberry/hifiberry-smb | `main` | Finds file servers and lists their shares, for the configurator (Rust) |
 | `packages/nowplaying-sdl/nowplaying-sdl` | https://github.com/hifiberry/nowplaying-sdl | `main` | Now-playing SDL display |
 | `packages/pw-api/pipewire-api` | https://github.com/hifiberry/pipewire-api | `master` | PipeWire API wrapper (C/Rust) |
 | `packages/python-pyedbglib/pyedbglib` | https://github.com/microchip-pic-avr-tools/pyedbglib | `main` | Third-party: Microchip debug library |
